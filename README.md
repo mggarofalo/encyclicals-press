@@ -32,7 +32,7 @@ Encyclical (Pydantic)
       │  normalize.py    smart quotes, dashes, NBSP cleanup
       │  md_writer.py    YAML frontmatter + fenced-div Markdown
       ▼
-corpus/<pope>/<slug>.md   (gitignored — hand-editable build artifact)
+corpus/<author>/<slug>.md (gitignored — hand-editable build artifact)
       │  render/         corpus markdown → Typst source → PDF
       ▼
 output/<slug>.pdf
@@ -49,7 +49,8 @@ Only `tests/fixtures/<slug>.html` (the lorem-ipsum'd snapshots used by the test 
 * **Section openings** in small caps for the first three to five words. No drop caps.
 * **Roman-numeral chapter dividers** centered, with the chapter title in small caps beneath.
 * **Hung footnotes** at page foot with a 30% rule above.
-* **Title pages** sober and centered. Display title in smallcaps, `ENCYCLICAL LETTER` rubric, italic Latin incipit, year in Roman numerals.
+* **Title pages** sober and centered. The document's own genre as the rubric (`ENCYCLICAL LETTER`, `DOCTRINAL NOTE`), display title in smallcaps, the issuing author (a pope, or a dicastery for curial documents), italic Latin incipit, year in Roman numerals.
+* **Set-off quotations and verse** indented, verse with its line breaks kept; `*` section breaks as a centered asterism.
 
 The visual register throughout is *Reports of the Supreme Court of the United States*: hierarchy, restraint, and citability over ornament.
 
@@ -73,7 +74,7 @@ The slug comes from the URL filename. The HTML is cached under `input/<slug>.htm
 uv run encyclicals ingest <slug>
 ```
 
-This walks the parser's strategy chain, runs the validation pass, and writes `corpus/<pope>/<slug>.md`. Warnings (paragraph-number gaps, footnote ref/def mismatches, missing fields) print to stderr; they're informational and don't fail the ingest.
+This walks the parser's strategy chain, runs the validation pass, and writes `corpus/<author>/<slug>.md`. Warnings (paragraph-number gaps, footnote ref/def mismatches, missing fields) print to stderr; they're informational and don't fail the ingest.
 
 ```sh
 uv run encyclicals build <slug>
@@ -85,7 +86,7 @@ If the parser stumbles on something unusual, you have three options, in increasi
 
 1. **Hand-edit the corpus Markdown.** It's plain text. `ingest` won't overwrite without `--force`.
 2. **Register a `DocConfig` override** in `src/encyclicals_press/_overrides.py` with `overrides={"field": value}`. Applied after parsing, before validation.
-3. **Write a custom `Strategy`** — see `src/encyclicals_press/parse/strategies.py`. Swap any single heuristic (`find_title`, `is_heading`, `chapter_preamble_numeral`, ...) without reimplementing the whole parser.
+3. **Write a custom `Strategy`** — see `src/encyclicals_press/parse/strategies.py`. Swap any single heuristic (`find_title`, `is_heading`, `classify_block`, `chapter_preamble_numeral`, ...) without reimplementing the whole parser.
 
 ## Project shape
 
@@ -106,7 +107,7 @@ templates/
 └── fonts/            TeX Gyre Schola + Inter (vendored)
 
 input/                fetched vatican.va HTML — gitignored
-corpus/<pope>/        ingested markdown — gitignored, hand-editable
+corpus/<author>/      ingested markdown — gitignored, hand-editable
 output/               built PDFs and .typ source — gitignored
 tests/fixtures/       committed snapshot of vatican.va HTML (lorem-ipsum'd)
 docs/ENCYCLICALS.md   URLs the parser has been tested against

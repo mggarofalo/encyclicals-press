@@ -1,4 +1,4 @@
-# Encyclicals the parser has been tested against
+# Documents the parser has been tested against
 
 The repository ships with lorem-ipsum'd fixtures for the documents below; if you want to render the real text, run `encyclicals fetch <url>` against any of these URLs and the pipeline will fill in. The slug is derived from the URL filename automatically.
 
@@ -62,6 +62,23 @@ The 2003 *Ecclesia de Eucharistia* URL is the exception to the slug-from-URL rul
 | --- | --- | --- | --- |
 | `magnifica-humanitas` | *Magnifica Humanitas* | 2026-05-15 | <https://www.vatican.va/content/leo-xiv/en/encyclicals/documents/20260515-magnifica-humanitas.html> |
 
+## Other magisterial documents
+
+Curial documents use the older `roman_curia` page template (no `vaticanrichtext` container, a multi-paragraph title block, a link index, set-off verse and quotations, several signatories). The parser handles it; the title page takes its genre and issuing author from the document.
+
+| Slug | Title | Promulgated | URL |
+| --- | --- | --- | --- |
+| `una-caro` | *Una Caro* (DDF, Doctrinal Note) | 2025-11-25 | <https://www.vatican.va/roman_curia/congregations/cfaith/documents/rc_ddf_doc_20251125_una-caro_en.html> |
+
+## Fetching the whole list
+
+```sh
+uv run python scripts/batch_fetch.py            # every row above, 1 req/sec, skips cached
+uv run python scripts/batch_fetch.py spe-salvi  # just the named slugs
+```
+
+The script reads the slugs from the tables on this page, so abbreviated filenames land on the documented slug without `--slug`.
+
 ## Bringing in a new document
 
 ```sh
@@ -70,7 +87,7 @@ uv run encyclicals ingest <slug>
 uv run encyclicals build <slug>
 ```
 
-The `fetch` step caches the HTML under `input/<slug>.html` (gitignored). The `ingest` step parses it and writes `corpus/<pope>/<slug>.md` (also gitignored — both directories are local working state, never committed). The `build` step renders the corpus markdown to a PDF in `output/`.
+The `fetch` step caches the HTML under `input/<slug>.html` (gitignored). The `ingest` step parses it and writes `corpus/<author>/<slug>.md` (also gitignored — both directories are local working state, never committed). The `build` step renders the corpus markdown to a PDF in `output/`.
 
 If the parser misreads a field you can either:
 
