@@ -15,7 +15,7 @@ from encyclicals_press.schema import Encyclical, Footnote, Paragraph
 def _make(
     *,
     title: str = "Test",
-    pope: str = "Test Pope",
+    author: str = "Test Pope",
     paragraphs: list[Paragraph] | None = None,
     footnotes: list[Footnote] | None = None,
 ) -> Encyclical:
@@ -29,7 +29,7 @@ def _make(
         publication_date_slug="2024-01-01",
         title=title,
         subtitle=None,
-        pope=pope,
+        author=author,
         promulgated=date(2024, 1, 1),
         incipit="",
         salutation="",
@@ -48,9 +48,9 @@ def test_missing_title_is_error() -> None:
     assert any(w.code == "missing-title" and w.severity == "error" for w in out)
 
 
-def test_missing_pope_is_error() -> None:
-    out = validate(_make(pope=""))
-    assert any(w.code == "missing-pope" and w.severity == "error" for w in out)
+def test_missing_author_is_error() -> None:
+    out = validate(_make(author=""))
+    assert any(w.code == "missing-author" and w.severity == "error" for w in out)
 
 
 def test_no_paragraphs_is_error() -> None:

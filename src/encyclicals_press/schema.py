@@ -8,12 +8,30 @@ the urge to grow this into a block tree.
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
+
+ParagraphKind = Literal["prose", "quote", "verse", "section-break", "dateline", "signature"]
+"""The typographic role of a :class:`Paragraph`, decided by the parser.
+
+* ``prose`` — ordinary body text, numbered or continuation.
+* ``quote`` — a set-off (block) quotation.
+* ``verse`` — a set-off quotation whose line breaks matter; lines are
+  separated by ``\\n`` in :attr:`Paragraph.text`.
+* ``section-break`` — a typographic separator (``*``) between passages;
+  :attr:`Paragraph.text` is empty.
+* ``dateline`` — the closing "Given in Rome…" line.
+* ``signature`` — a signatory block; one line per ``\\n``.
+"""
 
 
 class Paragraph(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    kind: ParagraphKind = "prose"
+    """What role this block plays. The renderer dispatches on it and never
+    re-derives it from the text."""
 
     number: int | None
     """The encyclical paragraph number (1, 2, ...). ``None`` for continuation
@@ -28,7 +46,9 @@ class Paragraph(BaseModel):
 
     section: str | None
     """The most recent heading-like paragraph above this one in document order.
-    Carried, not nested — the corpus is too lightly structured to justify a tree."""
+    Carried, not nested — the corpus is too lightly structured to justify a tree.
+    When headings stack with no prose between them (a section title over its
+    first subsection), all of them are kept, joined by ``\\n``, outermost first."""
 
     text: str
     """Inline Markdown. Footnote references appear as ``[^N]``; italic spans as
@@ -51,9 +71,10 @@ class Encyclical(BaseModel):
     Used as the corpus filename and as the last component of output PDF names."""
 
     author_slug: str
-    """Kebab-case slug for the promulgating pope — e.g. ``john-paul-ii``.
-    Used as the corpus subdirectory and as the middle component of output PDF
-    names. Derived from :attr:`pope` at parse time; hand-editable thereafter."""
+    """Kebab-case slug for the issuing author — e.g. ``john-paul-ii`` or
+    ``dicastery-for-the-doctrine-of-the-faith``. Used as the corpus
+    subdirectory and as the middle component of output PDF names. Derived
+    from :attr:`author` at parse time; hand-editable thereafter."""
 
     publication_date_slug: str
     """ISO date slug for the promulgation — e.g. ``1979-03-04``. Stored
@@ -62,7 +83,18 @@ class Encyclical(BaseModel):
 
     title: str
     subtitle: str | None
-    pope: str
+    author: str
+    """Display name of the issuing authority: the pope for an encyclical
+    (``Benedict XVI``), a dicastery for a curial document."""
+
+    author_rubric: str | None = None
+    """The small-caps line set above :attr:`author` on the title page
+    (``Of His Holiness``). ``None`` when the author needs no introduction."""
+
+    document_type: str | None = None
+    """The document's genre as its title block names it (``Encyclical
+    Letter``, ``Doctrinal Note``). Set as the title-page rubric."""
+
     promulgated: date
     incipit: str
     salutation: str

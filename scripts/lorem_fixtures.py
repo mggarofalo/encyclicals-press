@@ -19,7 +19,10 @@ with the actual translation, the committed repository keeps lorem.
 
 Run::
 
-    uv run --with beautifulsoup4 python scripts/lorem_fixtures.py
+    uv run --with beautifulsoup4 python scripts/lorem_fixtures.py [FIXTURE ...]
+
+With no arguments every fixture is processed; name files to process only those
+(e.g. a freshly copied-in fixture, without re-touching the others).
 
 Idempotent: re-running produces deterministic lorem (seeded per slug)
 so re-runs don't churn the diff.
@@ -66,8 +69,8 @@ PARAGRAPH_NUMBER_RE = re.compile(r"^\s*(\d{1,4})\.\s*(?=[A-Za-z“”\"‘’'(\
 PARAGRAPH_PREFIX_RE = re.compile(r"^\s*(\d{1,4})\.\s*")
 
 
-def main() -> int:
-    fixtures = sorted(FIXTURES_DIR.glob("*.html"))
+def main(argv: list[str]) -> int:
+    fixtures = [Path(a).resolve() for a in argv] or sorted(FIXTURES_DIR.glob("*.html"))
     if not fixtures:
         sys.exit(f"no fixtures found at {FIXTURES_DIR}")
     for path in fixtures:
@@ -90,7 +93,9 @@ def process(path: Path, slug: str) -> None:
     body_seen_dateline = False
     paragraphs = list(body_container.find_all("p"))
     for p in paragraphs:
-        if _is_title_block(p):
+        if _is_title_block(p) or _is_centered(p):
+            # Title-block lines, headings and signatories are short factual
+            # labels; centered prose doesn't occur.
             continue
         if _is_section_heading(p):
             continue
@@ -112,6 +117,12 @@ def process(path: Path, slug: str) -> None:
     # Footnote defs also live in separate <p class="MsoFootnoteText"> sometimes,
     # in nested <div>s after the body container. Catch any we haven't already
     # visited (set membership via id()).
+    # Footnote text the source left outside any <p> (Una Caro's first note:
+    # bare text after <a name="_ftn1"> in a <div>).
+    for anchor in soup.find_all("a", attrs={"name": re.compile(r"^_ftn\d+$")}):
+        if anchor.find_parent("p") is None:
+            _loremise_orphan_footnote(anchor, rng)
+
     visited = {id(p) for p in paragraphs}
     for p in soup.find_all("p", class_="MsoFootnoteText"):
         if id(p) in visited:
@@ -130,15 +141,35 @@ def process(path: Path, slug: str) -> None:
 # ---- container + paragraph classification ------------------------------
 
 
+BODY_CONTAINER_SHARE = 0.9
+
+
 def _pick_body_container(soup: BeautifulSoup) -> Tag | None:
+    """Mirror of ``heuristics.find_body_container``: the largest
+    ``div.vaticanrichtext``, else the deepest element holding nearly all
+    paragraphs (older roman_curia layout pages)."""
     candidates = [d for d in soup.find_all("div") if "vaticanrichtext" in (d.get("class") or [])]
-    if not candidates:
-        return None
-    return max(candidates, key=lambda d: len(d.find_all("p")))
+    if candidates:
+        return max(candidates, key=lambda d: len(d.find_all("p")))
+    total = len(soup.find_all("p"))
+    holders = [
+        t
+        for t in soup.find_all(["td", "div", "body"])
+        if total and len(t.find_all("p")) >= BODY_CONTAINER_SHARE * total
+    ]
+    return max(holders, key=lambda t: len(list(t.parents)), default=None)
+
+
+def _is_centered(p: Tag) -> bool:
+    align = (p.get("align") or "").lower()
+    style = (p.get("style") or "").replace(" ", "").lower()
+    return align == "center" or "text-align:center" in style
 
 
 def _is_title_block(p: Tag) -> bool:
-    text = p.get_text(" ", strip=True).upper()
+    # Case-sensitive, like the parser: the rubric is set in capitals, while
+    # footnotes citing an "Encyclical Letter" are prose to loremise.
+    text = p.get_text(" ", strip=True)
     return "ENCYCLICAL LETTER" in text and len(text) < 400
 
 
@@ -282,6 +313,24 @@ def _loremise_footnote_def(p: Tag, rng: random.Random) -> None:
         )
 
 
+def _loremise_orphan_footnote(anchor: Tag, rng: random.Random) -> None:
+    """Replace the inline siblings after a footnote anchor that has no <p>."""
+    node = anchor.next_sibling
+    while node is not None and not (isinstance(node, Tag) and node.name in _BLOCK_TAGS):
+        following = node.next_sibling  # replace_with() detaches *node*
+        if isinstance(node, NavigableString):
+            if node.strip():
+                words = max(3, len(node.split()))
+                node.replace_with(" " + _generate_lorem_sentence(rng, words) + " ")
+        else:
+            for text in [t for t in node.find_all(string=True) if t.strip()]:
+                text.replace_with(_generate_lorem_sentence(rng, max(3, len(text.split()))))
+        node = following
+
+
+_BLOCK_TAGS = {"p", "div", "blockquote", "table", "hr", "ul", "ol"}
+
+
 def _text_nodes_to_loremise(p: Tag) -> list[NavigableString]:
     out: list[NavigableString] = []
     for descendant in p.descendants:
@@ -328,4 +377,4 @@ def _generate_lorem_sentence(rng: random.Random, word_count: int) -> str:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

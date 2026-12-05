@@ -15,6 +15,7 @@ as a typed corpus block. The walk here is a straight dispatch on
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 
 from .corpus_reader import ParsedCorpus
@@ -29,14 +30,16 @@ def emit_typst(parsed: ParsedCorpus) -> str:
     lines: list[str] = [
         '#import "/templates/lib/typography.typ": '
         "paragraph-num, section-heading, chapter-divider, "
-        "salutation, dateline, signature",
+        "salutation, dateline, signature, block-quote, verse, section-break",
         "",
         '#import "/templates/default.typ": edition, section-opening',
         "",
         "#show: edition.with(",
         f"  title: {_quote(meta.get('title', ''))},",
         f"  subtitle: {_quote_optional(meta.get('subtitle'))},",
-        f"  pope: {_quote(meta.get('pope', ''))},",
+        f"  document-type: {_quote_optional(meta.get('document_type'))},",
+        f"  author-rubric: {_quote_optional(meta.get('author_rubric'))},",
+        f"  author: {_quote(_author(meta))},",
         f"  promulgated: {_typst_date(promulgated)},",
         f"  incipit: {_quote_optional(meta.get('incipit'))},",
         f"  source-url: {_quote(meta.get('source_url', ''))},",
@@ -48,53 +51,61 @@ def emit_typst(parsed: ParsedCorpus) -> str:
     first_para_in_section = True
 
     for block in parsed.blocks:
-        if block.kind == "salutation":
-            lines.append(f"#salutation({inline_to_typst(block.text, parsed.footnotes)})")
-            lines.append("")
-            continue
-
-        if block.kind == "section":
+        wrapper = _WRAPPED_BLOCKS.get(block.kind)
+        if wrapper is not None:
+            func, convert = wrapper
+            lines.append(f"#{func}({convert(block.text, parsed.footnotes)})")
+        elif block.kind == "section":
             lines.append(f"#section-heading({_quote(block.text)})")
-            lines.append("")
             first_para_in_section = True
-            continue
-
-        if block.kind == "chapter-divider":
+        elif block.kind == "chapter-divider":
             numeral = (block.numeral or "") + "."
             lines.append(f"#chapter-divider({_quote(numeral)}, {_quote(block.text)})")
-            lines.append("")
             first_para_in_section = True
-            continue
-
-        if block.kind == "paragraph":
+        elif block.kind == "section-break":
+            lines.append("#section-break()")
+            first_para_in_section = True
+        elif block.kind == "paragraph":
             markup = inline_to_typst_markup(block.text, parsed.footnotes)
             opening = f"#paragraph-num({block.number}) " if block.number else ""
             if first_para_in_section:
                 markup = wrap_section_opening(markup)
                 first_para_in_section = False
             lines.append(opening + markup)
-            lines.append("")
-            continue
-
-        if block.kind == "continuation":
+        elif block.kind == "continuation":
             lines.append(inline_to_typst_markup(block.text, parsed.footnotes))
-            lines.append("")
+        else:
             continue
-
-        if block.kind == "dateline":
-            lines.append(f"#dateline({inline_to_typst(block.text, parsed.footnotes)})")
-            lines.append("")
-            continue
-
-        if block.kind == "signature":
-            lines.append(f"#signature({inline_to_typst(block.text, parsed.footnotes)})")
-            lines.append("")
-            continue
+        lines.append("")
 
     return "\n".join(lines)
 
 
 # ---- internals ----------------------------------------------------------
+
+
+def _lines_to_typst(text: str, footnotes: dict[int, str]) -> str:
+    """Like :func:`inline_to_typst`, but each ``\\n`` becomes a Typst line
+    break. Escaping never introduces a newline, so every newline in the
+    converted markup is one the corpus asked for."""
+    return "[" + inline_to_typst_markup(text, footnotes).replace("\n", " \\\n") + "]"
+
+
+# Block kinds rendered as one template call around their converted text:
+# kind → (template function, Markdown → Typst content converter).
+_WRAPPED_BLOCKS: dict[str, tuple[str, Callable[[str, dict[int, str]], str]]] = {
+    "salutation": ("salutation", inline_to_typst),
+    "quote": ("block-quote", inline_to_typst),
+    "verse": ("verse", _lines_to_typst),
+    "dateline": ("dateline", inline_to_typst),
+    "signature": ("signature", _lines_to_typst),
+}
+
+
+def _author(meta: dict) -> str:
+    # Corpus files written before the ``pope`` → ``author`` rename are
+    # hand-edited artifacts; keep reading them rather than forcing a re-ingest.
+    return meta.get("author") or meta.get("pope") or ""
 
 
 def _quote(value: str) -> str:

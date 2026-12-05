@@ -57,6 +57,8 @@ def fixture_path(slug: str) -> Path:
 # slug from a vatican.va filename pattern.
 _SLUG_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^hf_[a-z-]+_enc_\d+_(.+)$"),
+    # Roman Curia documents: ``rc_<dicastery>_doc_<date>_<slug>_<lang>``.
+    re.compile(r"^rc_[a-z]+_doc_\d+_(.+?)(?:_[a-z]{2})?$"),
     re.compile(r"^papa-francesco_\d+_enciclica-(.+)$"),
     re.compile(r"^\d+-enciclica-(.+)$"),
     re.compile(r"^\d+-(.+)$"),
@@ -71,6 +73,7 @@ def derive_slug(url: str) -> str:
     * ``.../hf_ben-xvi_enc_20071130_spe-salvi.html`` → ``spe-salvi``
     * ``.../papa-francesco_20150524_enciclica-laudato-si.html`` → ``laudato-si``
     * ``.../20260515-magnifica-humanitas.html`` → ``magnifica-humanitas``
+    * ``.../rc_ddf_doc_20251125_una-caro_en.html`` → ``una-caro``
 
     Falls back to the filename minus extension if none of the patterns
     match — the result is at worst a long-but-stable identifier.

@@ -16,7 +16,7 @@ from encyclicals_press.parse import _extract_incipit, _parse_footnotes
 from encyclicals_press.parse.heuristics import (
     PARAGRAPH_NUMBER_RE,
     extract_paragraph_number,
-    find_title_paragraph,
+    find_title_block,
     is_heading,
     node_to_markdown,
     parse_dateline_date,
@@ -46,7 +46,7 @@ def test_parse_title_lines_skips_benedict_rubric() -> None:
         ]
     )
     assert out.title == "Deus Caritas Est"
-    assert out.pope == "Benedict XVI"
+    assert out.author == "Benedict XVI"
     assert out.subtitle == "On Christian Love"
 
 
@@ -61,7 +61,7 @@ def test_parse_title_lines_skips_francis_rubric() -> None:
             "ON FRATERNITY AND SOCIAL FRIENDSHIP",
         ]
     )
-    assert out.pope == "Francis", "pope must not capture the 'HOLY FATHER' rubric line"
+    assert out.author == "Francis", "pope must not capture the 'HOLY FATHER' rubric line"
     assert out.title == "Fratelli Tutti"
     assert out.subtitle == "On Fraternity and Social Friendship"
 
@@ -78,7 +78,7 @@ def test_parse_title_lines_strips_pope_prefix() -> None:
             "IN THE TIME OF ARTIFICIAL INTELLIGENCE",
         ]
     )
-    assert out.pope == "Leo XIV"
+    assert out.author == "Leo XIV"
     assert out.subtitle == "On Safeguarding the Human Person in the Time of Artificial Intelligence"
     assert out.salutation == ""
 
@@ -336,7 +336,7 @@ def test_extract_incipit_returns_title_when_paragraph_one_lacks_italic() -> None
 
 
 # ============================================================================
-# find_title_paragraph — scans every vaticanrichtext div, not just the body
+# find_title_block — scans every vaticanrichtext div, not just the body
 # ============================================================================
 
 
@@ -353,8 +353,7 @@ def test_find_title_finds_block_in_abstract_div() -> None:
     )
     tree = LexborHTMLParser(html)
     body = max(tree.css("div.vaticanrichtext"), key=lambda d: len(d.css("p")))
-    title_p = find_title_paragraph(tree, body)
-    assert title_p is not None
+    (title_p,) = find_title_block(tree, body)
     assert "ENCYCLICAL LETTER" in title_p.text(deep=True, strip=True)
 
 

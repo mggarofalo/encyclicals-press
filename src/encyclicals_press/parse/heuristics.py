@@ -25,18 +25,21 @@ from datetime import date
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
+from ..schema import ParagraphKind as BlockForm
+
 # ---- regexes shared across heuristics ----------------------------------
 
 # A numbered paragraph begins ``"N. Text..."`` — but vatican.va inconsistently
 # drops the space between the period and the first word (Dilexit Nos has
 # ``"131.Later"`` and ``"135.In"`` mid-document), and Paul VI's pages wrap
 # the marker in ``<b>`` so the markdown form is ``"**2.** Text..."``. Allow
-# an optional asterisk wrapper, then a digit, then a period; require the
-# next non-marker character to look like the start of prose so plain
-# numerics like ``"1.5 metres"`` don't accidentally match.
-PARAGRAPH_NUMBER_RE = re.compile(
-    r"^\s*\*{0,2}\s*(\d{1,4})\.\*{0,2}\s*(?=[A-Za-z“”\"‘’'(\[*])"
-)
+# an optional asterisk wrapper, then a digit, then a period (Redemptor
+# Hominis has ``"10 . The human dimension"``, so allow one space before
+# it); require the next non-marker character to look like the start of
+# prose so plain numerics like ``"1.5 metres"`` don't accidentally match.
+PARAGRAPH_NUMBER_RE = re.compile(r"^\s*\*{0,2}\s*(\d{1,4}) ?\.\*{0,2}\s*(?=[A-Za-z“”\"‘’'(\[*])")
+# Humanae Vitae's §14 is ``1<b>4.</b>``: emphasis splitting the digits.
+_SPLIT_NUMBER_RE = re.compile(r"^(\s*)(\d+)\*\*(\d+)\.\*\*")
 # Body footnote refs and definition back-links can use either a bare
 # fragment (``#_ftn1`` / ``#_ftnref1``) or an absolute URL whose fragment
 # is the same (``/content/.../doc.html#_ftn1``). ``search`` rather than
@@ -46,8 +49,7 @@ FOOTNOTE_DEF_HREF_RE = re.compile(r"#?_ftnref(\d+)$")
 ROMAN_RE = re.compile(r"^[IVXLCDM]+\.?$", re.IGNORECASE)
 
 _MONTH_NAMES = (
-    "January|February|March|April|May|June|July|August|"
-    "September|October|November|December"
+    "January|February|March|April|May|June|July|August|September|October|November|December"
 )
 
 # Date-form variants seen across pontificates. Tried in order; the first
@@ -86,18 +88,27 @@ _ORDINAL_WORDS = {
 }  # fmt: skip
 
 SIGNATURE_MAX_LEN = 60
+SIGNATURE_MAX_LINES = 4
 SIGNATURE_UPPERCASE_RATIO = 0.7
 TITLE_BLOCK_MAX_LEN = 400
+HEADING_MAX_LEN = 220
+"""Longest heading seen across the tested corpus is ~185 characters (an
+Evangelium Vitae scripture-quote heading). An all-italic paragraph longer
+than this is emphasised prose — e.g. a curial document's approval note."""
+BODY_CONTAINER_SHARE = 0.9
+TITLE_RUN_SEARCH_DEPTH = 3
 
 
 @dataclass
 class TitleBlock:
-    """The four fields a title-block parser produces."""
+    """The fields a title-block parser produces."""
 
     title: str
     subtitle: str | None
-    pope: str
+    author: str
     salutation: str
+    author_rubric: str | None = None
+    document_type: str | None = None
 
 
 # ============================================================================
@@ -135,32 +146,72 @@ def split_on_breaks(p: LexborNode) -> list[str]:
     return lines
 
 
-def node_to_markdown(node: LexborNode) -> str:
+@dataclass(frozen=True)
+class InlineRun:
+    """A run of sibling inline nodes that the source never wrapped in a ``<p>``.
+
+    Una Caro's first footnote is bare text inside ``<div id="ftn1">``; the
+    following footnotes are proper ``<p>``s. An :class:`InlineRun` stands in
+    for the missing paragraph and quacks like one for everything the parser
+    asks of a paragraph: :meth:`iter`, :meth:`text` and tag-name :meth:`css`.
+    """
+
+    nodes: tuple[LexborNode, ...]
+
+    def iter(self, include_text: bool = True):  # noqa: ARG002 — mirrors LexborNode
+        return iter(self.nodes)
+
+    def text(self, deep: bool = True, strip: bool = False) -> str:  # noqa: ARG002
+        out = "".join(n.text(deep=True) or "" for n in self.nodes)
+        return out.strip() if strip else out
+
+    def css(self, tag: str) -> list[LexborNode]:
+        found: list[LexborNode] = []
+        for n in self.nodes:
+            if n.tag == tag:
+                found.append(n)
+            if n.tag != "-text":
+                found.extend(n.css(tag))
+        return found
+
+
+Paragraphish = LexborNode | InlineRun
+
+LINE_BREAK = "\n"
+"""What a ``<br>`` becomes when :func:`node_to_markdown` keeps line breaks.
+Source newlines are layout noise and collapse to spaces, so a newline in
+the output always means the source asked for a line break."""
+
+
+def node_to_markdown(node: Paragraphish, *, keep_breaks: bool = False) -> str:
     """Convert a paragraph node's inline content to project-flavored Markdown.
 
     Footnote references collapse to ``[^N]``. Italic spans become ``*X*``,
     bold becomes ``**X**``. Anchors that aren't footnote references become
     Markdown links. ``<font>`` and similar presentational wrappers are
     transparently unwrapped.
+
+    ``<br>`` becomes a space, or a newline when *keep_breaks* is set (verse,
+    signature blocks — anything whose line structure is part of its meaning).
     """
     parts: list[str] = []
-    _emit_inline(node, parts)
+    _emit_inline(node, parts, LINE_BREAK if keep_breaks else " ")
     return _tidy("".join(parts))
 
 
-def _emit_inline(node: LexborNode, out: list[str]) -> None:  # noqa: PLR0912
+def _emit_inline(node: Paragraphish, out: list[str], br: str = " ") -> None:  # noqa: PLR0912
     for child in node.iter(include_text=True):
         if child.tag == "-text":
-            out.append(child.text() or "")
+            out.append(_SOURCE_NEWLINE_RE.sub(" ", child.text() or ""))
         elif child.tag == "br":
-            out.append(" ")
+            out.append(br)
         elif child.tag in ("i", "em"):
             inner: list[str] = []
-            _emit_inline(child, inner)
+            _emit_inline(child, inner, br)
             _emit_wrapped(inner, "*", out)
         elif child.tag in ("b", "strong"):
             inner = []
-            _emit_inline(child, inner)
+            _emit_inline(child, inner, br)
             _emit_wrapped(inner, "**", out)
         elif child.tag == "a":
             href = child.attributes.get("href") or ""
@@ -176,23 +227,26 @@ def _emit_inline(node: LexborNode, out: list[str]) -> None:  # noqa: PLR0912
                 continue
             if def_ref is not None:
                 inner = []
-                _emit_inline(child, inner)
+                _emit_inline(child, inner, br)
                 out.append("".join(inner))
                 continue
             inner = []
-            _emit_inline(child, inner)
-            text = "".join(inner).strip()
-            if not text:
-                continue
+            _emit_inline(child, inner, br)
+            raw = "".join(inner)
             href_attr = child.attributes.get("href") or ""
-            if href_attr:
-                out.append(f"[{text}]({href_attr})")
-            else:
-                out.append(text)
+            if not href_attr:
+                # A bare ``<a name>`` target (bookmark, TOC anchor) is
+                # transparent: keep its text *and* its edge whitespace, or
+                # ``<a name="x">the risks </a>of`` glues into ``risksof``.
+                out.append(raw)
+            elif raw.strip():
+                lead = raw[: len(raw) - len(raw.lstrip())]
+                trail = raw[len(raw.rstrip()) :]
+                out.append(f"{lead}[{raw.strip()}]({href_attr}){trail}")
         elif child.tag in ("sup", "sub", "font", "u", "span"):
-            _emit_inline(child, out)
+            _emit_inline(child, out, br)
         else:
-            _emit_inline(child, out)
+            _emit_inline(child, out, br)
 
 
 def _emit_wrapped(inner: list[str], marker: str, out: list[str]) -> None:
@@ -212,7 +266,9 @@ def _emit_wrapped(inner: list[str], marker: str, out: list[str]) -> None:
     out.append(f"{leading}{marker}{core}{marker}{trailing}")
 
 
+_SOURCE_NEWLINE_RE = re.compile(r"[\r\n]+")
 _WHITESPACE_RE = re.compile(r"[ \t\xa0]+")
+_SPACE_AROUND_BREAK_RE = re.compile(r" *\n *")
 _HYPHEN_BREAK_RE = re.compile(r"(\w)-\s+(\w)")
 _BRACKETED_FOOTNOTE_RE = re.compile(r"\[\s*\[\^(\d+)\]\s*\]")
 
@@ -223,8 +279,11 @@ def _tidy(text: str) -> str:
     text = _WHITESPACE_RE.sub(" ", text)
     text = _HYPHEN_BREAK_RE.sub(r"\1\2", text)
     text = _BRACKETED_FOOTNOTE_RE.sub(r"[^\1]", text)
-    text = re.sub(r"\*\*\s+\*\*", " ", text)
-    text = re.sub(r"\*\s+\*", " ", text)
+    # Merge adjacent emphasis runs (``*a* *b*`` → ``*a b*``) — but never
+    # across a kept line break, which would erase it.
+    text = re.sub(r"\*\*[ \t]+\*\*", " ", text)
+    text = re.sub(r"\*[ \t]+\*", " ", text)
+    text = _SPACE_AROUND_BREAK_RE.sub(LINE_BREAK, text)
     return text.strip()
 
 
@@ -262,6 +321,7 @@ def clean_heading_text(s: str) -> str:
 
 def extract_paragraph_number(text: str) -> tuple[int | None, str]:
     """If *text* starts with ``"N. "``, return ``(N, rest)``; else ``(None, text)``."""
+    text = _SPLIT_NUMBER_RE.sub(r"\1**\2\3.**", text)
     m = PARAGRAPH_NUMBER_RE.match(text)
     if m is None:
         return None, text
@@ -355,76 +415,290 @@ _CHAPTER_WORDS = {
 # ============================================================================
 
 
-def find_body_container(tree: LexborHTMLParser) -> LexborNode | None:
-    """**Strategy.find_body** — pick the ``div.vaticanrichtext`` holding the body.
+def alignment(p: LexborNode) -> str | None:
+    """The paragraph's horizontal alignment (``"center"``, ``"right"``, …) as
+    the source declares it — either the legacy ``align`` attribute or an
+    inline ``text-align`` style. ``None`` when undeclared."""
+    attrs = p.attributes
+    align = (attrs.get("align") or "").strip().lower()
+    if align:
+        return align
+    m = _TEXT_ALIGN_RE.search(attrs.get("style") or "")
+    return m.group(1).lower() if m else None
 
-    Vatican.va pages embed multiple decorative wrappers with the same class
-    (abstract summary, empty container). The real body is whichever has the
-    largest ``<p>`` count.
+
+_TEXT_ALIGN_RE = re.compile(r"text-align\s*:\s*([a-z]+)", re.IGNORECASE)
+_BLOCK_TAGS = frozenset(
+    {"p", "div", "blockquote", "table", "hr", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6"}
+)
+
+
+def _has_ancestor(node: LexborNode, tag: str, stop: LexborNode | None = None) -> bool:
+    parent = node.parent
+    while parent is not None and parent != stop:
+        if parent.tag == tag:
+            return True
+        parent = parent.parent
+    return False
+
+
+def _depth(node: LexborNode) -> int:
+    depth = 0
+    parent = node.parent
+    while parent is not None:
+        depth += 1
+        parent = parent.parent
+    return depth
+
+
+def find_body_container(tree: LexborHTMLParser) -> LexborNode | None:
+    """**Strategy.find_body** — the element holding the document's prose.
+
+    Modern vatican.va pages wrap the text in ``div.vaticanrichtext`` —
+    possibly several (abstract summary, empty container); the real body is
+    whichever has the most ``<p>``s.
+
+    Older templates (the ``roman_curia`` pages) have no such class: the text
+    sits in a layout ``<td>``, split across Word-export ``div.WordSection1``s
+    with the closing and footnotes trailing after them. There, take the
+    deepest element that still holds nearly all of the page's paragraphs.
     """
     candidates = tree.css("div.vaticanrichtext")
-    if not candidates:
+    if candidates:
+        return max(candidates, key=lambda node: len(node.css("p")))
+    total = len(tree.css("p"))
+    if total == 0:
         return None
-    return max(candidates, key=lambda node: len(node.css("p")))
+    holders = [
+        node
+        for node in tree.css("td, div, body")
+        if len(node.css("p")) >= BODY_CONTAINER_SHARE * total
+    ]
+    return max(holders, key=_depth, default=None)
 
 
-def find_title_paragraph(tree: LexborHTMLParser, body: LexborNode) -> LexborNode | None:
-    """**Strategy.find_title** — locate the centered title-rubric paragraph.
+def _is_navigation(p: LexborNode) -> bool:
+    """A paragraph whose every word is a link — a language switcher or a
+    table-of-contents line. Not part of the document's own text."""
+    anchors = [a for a in p.css("a") if a.attributes.get("href")]
+    if not anchors:
+        return False
+    linked = sum(len(a.text(deep=True, strip=True)) for a in anchors)
+    unlinked = re.sub(r"[\s\[\]\-–|·]", "", p.text(deep=True))
+    return len(unlinked) <= linked and _text_outside_links(p) == ""
 
-    The rubric ``ENCYCLICAL LETTER`` appears on every encyclical's title
-    page and nowhere else in the body, which makes it a reliable beacon
-    regardless of whether the title block lives in the body container
-    (Spe Salvi) or in a separate ``div.vaticanrichtext.abstract``
-    (Magnifica Humanitas).
+
+def _text_outside_links(node: LexborNode) -> str:
+    out: list[str] = []
+    for child in node.iter(include_text=True):
+        if child.tag == "-text":
+            out.append(child.text() or "")
+        elif child.tag == "a" and child.attributes.get("href"):
+            continue
+        else:
+            out.append(_text_outside_links(child))
+    return re.sub(r"[\s\[\]\-–|·\xa0]", "", "".join(out))
+
+
+# Labels that open the body proper. ``BLESSING`` heads the papal greeting
+# that follows John Paul II's title blocks.
+_BODY_OPENERS = frozenset(
+    {"INTRODUCTION", "PRESENTATION", "PREFACE", "INDEX", "CONTENTS", "BLESSING"}
+)
+
+
+def _opens_body(text: str) -> bool:
+    """True for the first heading of the body proper — the point where a run
+    of centered title-block paragraphs must stop."""
+    plain = strip_inline_markup(text).strip().rstrip(".:").upper()
+    return (
+        plain in _BODY_OPENERS
+        or chapter_preamble_numeral(plain) is not None
+        or re.match(r"^[IVXLCDM]+\.\s", plain) is not None
+    )
+
+
+def find_title_block(tree: LexborHTMLParser, body: LexborNode) -> list[LexborNode]:
+    """**Strategy.find_title** — the paragraph(s) forming the title block.
+
+    In order of preference:
+
+    1. The paragraph carrying the ``ENCYCLICAL LETTER`` rubric. It appears
+       on every modern encyclical's title page, whether the block lives in
+       the body container (Spe Salvi) or in a separate
+       ``div.vaticanrichtext.abstract`` (Magnifica Humanitas). The match is
+       case-sensitive: the rubric is always set in capitals, while
+       citations ("Encyclical letter *Mirae caritatis*") are not.
+    2. The first paragraph of a ``div.vaticanrichtext.abstract`` — the
+       template's own title-block container (Redemptoris Mater).
+    3. A run of consecutive centered paragraphs at the top of the body —
+       curial documents spread issuer, title, subtitle and genre over
+       several paragraphs (Una Caro). Leading navigation (the language
+       switcher) is skipped; the run stops at the body's first heading.
+    4. The first non-empty paragraph in the body.
     """
     for candidate in tree.css("div.vaticanrichtext p"):
-        plain = candidate.text(deep=True, strip=True).upper()
+        plain = candidate.text(deep=True, strip=True)
         if "ENCYCLICAL LETTER" in plain and len(plain) < TITLE_BLOCK_MAX_LEN:
-            return candidate
-    # Last resort: first non-empty paragraph in the body container.
-    for p in body.iter(include_text=False):
-        if p.tag == "p" and not is_empty(p):
-            return p
-    return None
+            return [candidate]
+
+    abstract = [p for p in tree.css("div.vaticanrichtext.abstract p") if not is_empty(p)]
+    if abstract:
+        return abstract[:1]
+
+    content = [p for p in body.css("p") if not is_empty(p) and not _is_navigation(p)]
+    start = next(
+        (i for i, p in enumerate(content[:TITLE_RUN_SEARCH_DEPTH]) if alignment(p) == "center"),
+        None,
+    )
+    if start is not None:
+        run: list[LexborNode] = []
+        for p in content[start:]:
+            if alignment(p) != "center" or _opens_body(node_to_markdown(p)):
+                break
+            run.append(p)
+        if len(run) > 1:
+            return run
+    return content[:1]
 
 
 # Matches a pope name ending in a Roman numeral. Allows:
 #   - one or two given-name tokens ("JOHN PAUL II", "BENEDICT XVI", "LEO XIV")
 #   - an optional Latin "PP." papal abbreviation ("IOANNES PAULUS PP. II")
-_POPE_ROMAN_RE = re.compile(
-    r"^[A-Z][A-Za-z'’]*(?:\s+[A-Z][A-Za-z'’]*)?\s+(?:PP\.\s+)?[IVXLCDM]+$"
-)
+_POPE_ROMAN_RE = re.compile(r"^[A-Z][A-Za-z'’]*(?:\s+[A-Z][A-Za-z'’]*)?\s+(?:PP\.\s+)?[IVXLCDM]+$")
+
+# The Latin regnal names vatican.va prints on John Paul II's title pages
+# (``IOANNES PAULUS PP. II``), rendered in English like every other pope.
+_LATIN_POPE_NAMES = {
+    "IOANNES PAULUS": "John Paul",
+    "IOANNES": "John",
+    "PAULUS": "Paul",
+    "BENEDICTUS": "Benedict",
+    "FRANCISCUS": "Francis",
+    "PIUS": "Pius",
+    "LEO": "Leo",
+}
 
 _TITLE_GUILLEMET_RE = re.compile(r"^[«‹]\s*(.+?)\s*[»›]$")
 
+# Curial bodies that issue documents in their own name.
+_ISSUER_RE = re.compile(
+    r"^(?:DICASTERY|CONGREGATION|PONTIFICAL\s+(?:COUNCIL|COMMISSION|ACADEMY)"
+    r"|SECRETARIAT|INTERNATIONAL\s+THEOLOGICAL\s+COMMISSION)\b",
+    re.IGNORECASE,
+)
 
-def parse_title_lines(lines: list[str]) -> TitleBlock:
-    """**Strategy.parse_title_lines** — extract title/subtitle/pope/salutation.
+# A title-block line naming the document's genre, optionally followed by its
+# author (Paul VI: "ENCYCLICAL OF POPE PAUL VI ON THE CHURCH") and/or its
+# subject ("Doctrinal Note on the Value of Matrimony…"). Longest names first.
+_DOCUMENT_TYPE_RE = re.compile(
+    r"^(?P<genre>ENCYCLICAL\s+LETTER|POST-SYNODAL\s+APOSTOLIC\s+EXHORTATION"
+    r"|APOSTOLIC\s+EXHORTATION|APOSTOLIC\s+LETTER|APOSTOLIC\s+CONSTITUTION"
+    r"|DOCTRINAL\s+NOTE|DECLARATION|INSTRUCTION|ENCYCLICAL(?=\s+OF\s+POPE\b))"
+    r"(?:\s+OF\s+POPE\s+(?P<pope>[A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*)?\s+[IVXLCDM]+))?"
+    r"(?:\s+(?P<subject>(?:on|concerning|regarding)\s+.+))?$",
+    re.IGNORECASE,
+)
 
-    Rubric labels (``ENCYCLICAL LETTER``, ``OF HIS HOLINESS``, standalone
-    ``HOLY FATHER``/``SUPREME PONTIFF``) are skipped. A Roman-numeral-suffix
-    line (``JOHN PAUL II``, ``BENEDICT XVI``, ``LEO XIV``) is identified as
-    the pope wherever it appears — JP2-era pages put the pope first, later
-    pontificates put it after the title. Title lines wrapped in guillemets
-    ``«…»`` are unwrapped. When no Roman-numeral line is found, fall back to
-    the original heuristic: first non-rubric line is the title, second is
-    the pope (catches mononymic popes like ``FRANCIS``).
+# Where the subject of an encyclical starts inside its salutation run:
+# "…and to all People of Good Will | on the Value and Inviolability…".
+_SUBJECT_START_RE = re.compile(r"(?:^|\s)((?:on|for)\s+\S.*)$", re.IGNORECASE)
+
+PAPAL_AUTHOR_RUBRIC = "Of His Holiness"
+DEFAULT_PAPAL_DOCUMENT_TYPE = "Encyclical Letter"
+TITLE_BLOCK_DATE_MAX_LEN = 40
+
+
+def _english_pope_name(name: str) -> str:
+    """``IOANNES PAULUS PP. II`` → ``John Paul II``; English names pass through."""
+    m = re.match(r"^(.+?)\s+(?:PP\.\s+)?([IVXLCDM]+)$", name.strip(), re.IGNORECASE)
+    if m is None:
+        return title_case(name)
+    given = _LATIN_POPE_NAMES.get(m.group(1).upper(), m.group(1))
+    return f"{title_case(given)} {m.group(2).upper()}"
+
+
+def _is_rubric_label(upper: str) -> bool:
+    return (
+        upper.startswith("OF THE SUPREME PONTIFF")
+        or upper.startswith("OF HIS HOLINESS")
+        or upper.startswith("OF THE HOLY FATHER")
+        or upper in {"HOLY FATHER", "SUPREME PONTIFF"}
+    )
+
+
+def _split_salutation(lines: list[str]) -> tuple[list[str], list[str]]:
+    """Split a ``TO …`` salutation run from the subject that closes it.
+
+    The subject starts at the first ``on …`` / ``for …`` (Evangelium Vitae:
+    "…all People of Good Will on the Value and Inviolability of Human Life").
+    Returns ``(salutation_lines, subject_lines)``.
     """
-    pope = ""
-    pope_idx = -1
-    cleaned_lines: list[str] = []
+    for i, line in enumerate(lines):
+        # Skip the run's own leading "TO " so it can't read as a subject.
+        offset = len("TO ") if i == 0 else 0
+        m = _SUBJECT_START_RE.search(line, offset)
+        if m is not None:
+            head = line[: m.start(1)].strip()
+            return [*lines[:i], *([head] if head else [])], [line[m.start(1) :], *lines[i + 1 :]]
+    # No explicit subject: the last line is it (the original heuristic).
+    return lines[:-1], lines[-1:]
+
+
+def parse_title_lines(lines: list[str]) -> TitleBlock:  # noqa: PLR0912, PLR0915
+    """**Strategy.parse_title_lines** — extract title/subtitle/author/salutation,
+    plus the document's genre and the rubric introducing its author.
+
+    * Rubric labels (``OF HIS HOLINESS``, ``HOLY FATHER``…) and bare dates
+      (``SEPTEMBER 15, 1966``) are skipped.
+    * A genre line (``ENCYCLICAL LETTER``, ``Doctrinal Note on …``,
+      ``ENCYCLICAL OF POPE PAUL VI ON …``) becomes
+      :attr:`TitleBlock.document_type`; any author it names is the author,
+      and any subject it carries (with its all-caps continuation lines)
+      joins the subtitle on a line of its own.
+    * A Roman-numeral-suffix line (``JOHN PAUL II``, ``IOANNES PAULUS PP.
+      II``) is the pope wherever it appears, rendered in English; a curial
+      issuer line (``DICASTERY FOR …``) is the author of a non-papal
+      document. Guillemet-wrapped titles ``«…»`` are unwrapped.
+    * After the title, a ``TO …`` run is the salutation; the subject that
+      closes it (``on …`` / ``for …``) is the subtitle. Without a
+      salutation, the remaining lines are the subtitle.
+    * When no author line is recognised, fall back to the original order:
+      first remaining line is the title, second the pope (catches mononymic
+      popes like ``FRANCIS``).
+
+    Papal documents get the ``Of His Holiness`` author rubric and, absent a
+    genre line, are assumed to be encyclical letters — this project's home
+    genre. Curial documents get neither: their genre must come from the
+    source.
+    """
+    author = ""
+    author_found = False
+    is_papal = True
+    document_type: str | None = None
+    subjects: list[str] = []
+    continuing_caps_subject = False
+    other: list[str] = []
 
     for line in lines:
         text = strip_inline_markup(line)
         upper = text.upper()
-        if upper == "ENCYCLICAL LETTER":
+        if continuing_caps_subject and text == upper and not parse_dateline_date(text):
+            subjects[-1] = f"{subjects[-1]} {text}"
             continue
-        if (
-            upper.startswith("OF THE SUPREME PONTIFF")
-            or upper.startswith("OF HIS HOLINESS")
-            or upper.startswith("OF THE HOLY FATHER")
-            or upper in {"HOLY FATHER", "SUPREME PONTIFF"}
-        ):
+        continuing_caps_subject = False
+        genre = _DOCUMENT_TYPE_RE.match(text)
+        if genre is not None:
+            document_type = document_type or title_case(genre.group("genre"))
+            if genre.group("pope") and not author_found:
+                author, author_found = _english_pope_name(genre.group("pope")), True
+            if genre.group("subject"):
+                subjects.append(genre.group("subject"))
+                continuing_caps_subject = text == upper
+            continue
+        if _is_rubric_label(upper):
+            continue
+        if len(text) <= TITLE_BLOCK_DATE_MAX_LEN and parse_dateline_date(text):
             continue
         # Unwrap a guillemet-wrapped title here so downstream slot-assignment
         # sees the bare title text.
@@ -432,42 +706,49 @@ def parse_title_lines(lines: list[str]) -> TitleBlock:
         if m is not None:
             text = m.group(1)
         cleaned = re.sub(r"(?i)^pope\s+", "", text)
-        if pope_idx == -1 and _POPE_ROMAN_RE.match(cleaned):
-            pope = title_case(cleaned)
-            pope_idx = len(cleaned_lines)
-            cleaned_lines.append("")  # placeholder so other lines keep their order
+        if not author_found and _POPE_ROMAN_RE.match(cleaned):
+            author, author_found = _english_pope_name(cleaned), True
             continue
-        cleaned_lines.append(text)
+        if not author_found and _ISSUER_RE.match(cleaned):
+            author, author_found, is_papal = title_case(cleaned), True, False
+            continue
+        other.append(text)
 
-    other = [line for line in cleaned_lines if line]
-    title = ""
-    if pope_idx == -1 and other:
-        # No Roman-numeral pope detected — fall back to the original order:
-        # first non-rubric is title, second is pope.
-        title = title_case(other.pop(0))
-        if other:
-            pope = title_case(re.sub(r"(?i)^pope\s+", "", other.pop(0)))
+    title = title_case(other.pop(0)) if other else ""
+    if not author_found and other:
+        # No author line detected — the line after the title is the pope.
+        author = title_case(re.sub(r"(?i)^pope\s+", "", other.pop(0)))
+
+    salutation = ""
+    subtitle_lines: list[str] = []
+    if any(line.upper().startswith("TO ") for line in other):
+        to_at = next(i for i, line in enumerate(other) if line.upper().startswith("TO "))
+        salutation_lines, subject_lines = _split_salutation(other[to_at:])
+        salutation = ", ".join(title_case(s) for s in salutation_lines)
+        subtitle_lines = [" ".join([*other[:to_at], *subject_lines])]
     elif other:
-        title = title_case(other.pop(0))
+        subtitle_lines = [" ".join(other)]
+    subtitle_lines += subjects
+    subtitle = "\n".join(
+        _capitalize_first_letter(title_case(s)) for s in subtitle_lines if s.strip()
+    )
 
-    if not other:
-        return TitleBlock(title=title, subtitle=None, pope=pope, salutation="")
-
-    has_salutation = any(line.upper().startswith("TO ") for line in other)
-    if has_salutation:
-        subtitle = title_case(other.pop())
-        salutation = ", ".join(title_case(s) for s in other)
-    else:
-        subtitle = title_case(" ".join(other))
-        salutation = ""
-
-    return TitleBlock(title=title, subtitle=subtitle, pope=pope, salutation=salutation)
+    if is_papal and document_type is None:
+        document_type = DEFAULT_PAPAL_DOCUMENT_TYPE
+    return TitleBlock(
+        title=title,
+        subtitle=subtitle or None,
+        author=author,
+        salutation=salutation,
+        author_rubric=PAPAL_AUTHOR_RUBRIC if is_papal else None,
+        document_type=document_type,
+    )
 
 
 _FOOTNOTE_DEF_ANCHOR_NAME_RE = re.compile(r"^_ftn\d+$")
 
 
-def _is_footnote_def_paragraph(p: LexborNode) -> bool:
+def _is_footnote_def_paragraph(p: Paragraphish) -> bool:
     """A paragraph is a footnote definition if it contains an anchor with
     ``name="_ftn{N}"`` (the back-link target) — the marker that uniquely
     identifies definitions across every vatican.va layout we've seen.
@@ -482,9 +763,30 @@ def _is_footnote_def_paragraph(p: LexborNode) -> bool:
     return False
 
 
+def _orphan_footnote_runs(container: LexborNode) -> list[InlineRun]:
+    """Footnote definitions the source left outside any ``<p>``.
+
+    Each starts at its ``<a name="_ftnN">`` anchor and runs over the
+    following inline siblings up to the next block element.
+    """
+    runs: list[InlineRun] = []
+    for anchor in container.css("a"):
+        if not _FOOTNOTE_DEF_ANCHOR_NAME_RE.match(anchor.attributes.get("name") or ""):
+            continue
+        if _has_ancestor(anchor, "p", stop=container):
+            continue
+        nodes = [anchor]
+        sibling = anchor.next
+        while sibling is not None and sibling.tag not in _BLOCK_TAGS:
+            nodes.append(sibling)
+            sibling = sibling.next
+        runs.append(InlineRun(tuple(nodes)))
+    return runs
+
+
 def split_body_and_footnotes(
     tree: LexborHTMLParser, container: LexborNode
-) -> tuple[list[LexborNode], list[LexborNode]]:
+) -> tuple[list[LexborNode], list[Paragraphish]]:
     """**Strategy.split_body_and_footnotes** — separate the encyclical body
     from its footnote definitions.
 
@@ -492,15 +794,17 @@ def split_body_and_footnotes(
     anchor each one carries. This works regardless of how the page wraps
     them: as direct children of the body container with an ``<hr/>``
     above (Spe Salvi), nested in ``<div id="ftnN">`` siblings (Laudato
-    Si'), or sitting in a ``p.MsoFootnoteText`` after an ``<hr/>``
-    buried inside a ``<font>`` (Magnifica Humanitas, Lumen Fidei).
+    Si'), sitting in a ``p.MsoFootnoteText`` after an ``<hr/>`` buried
+    inside a ``<font>`` (Magnifica Humanitas, Lumen Fidei), or as bare text
+    in a ``<div>`` with no ``<p>`` at all (Una Caro's first footnote — see
+    :class:`InlineRun`).
 
     Walks every ``<p>`` descendant of the container in document order.
     The first paragraph that matches the def signature ends the body
     section and starts the footnote section.
     """
     body: list[LexborNode] = []
-    footnotes: list[LexborNode] = []
+    footnotes: list[Paragraphish] = []
     for p in container.css("p"):
         if _is_footnote_def_paragraph(p):
             footnotes.append(p)
@@ -513,29 +817,57 @@ def split_body_and_footnotes(
     # class ``MsoFootnoteText``.
     if not footnotes:
         footnotes = [p for p in tree.css("p.MsoFootnoteText") if _is_footnote_def_paragraph(p)]
+    orphans = _orphan_footnote_runs(container)
+    if orphans:
+        footnotes = sorted([*orphans, *footnotes], key=_first_def_number)
     return body, footnotes
 
 
-def drop_table_of_contents(body_ps: list[LexborNode]) -> list[LexborNode]:
-    """**Strategy.drop_preamble** — trim leading TOC paragraphs.
+def _first_def_number(p: Paragraphish) -> int:
+    for anchor in p.css("a"):
+        name = anchor.attributes.get("name") or ""
+        if _FOOTNOTE_DEF_ANCHOR_NAME_RE.match(name):
+            return int(name.removeprefix("_ftn"))
+    return 0
 
-    Recent encyclicals (Leo XIV onward) prepend a table of contents to the
-    body container: alternating chapter labels and concatenated subsection
-    listings. The real body always begins with a numbered paragraph
-    (``1. ...``) — pivot there, keeping the heading immediately above if
-    present so paragraph 1 still has a section.
+
+def _is_toc_entry(p: LexborNode) -> bool:
+    """A table-of-contents line: nothing but links to anchors on this page
+    (``#_Toc…``, ``#CHAPTER_ONE``), footnote references aside."""
+    if is_empty(p):
+        return False
+    internal = [
+        a
+        for a in p.css("a")
+        if (a.attributes.get("href") or "").startswith("#")
+        and not FOOTNOTE_BODY_HREF_RE.search(a.attributes.get("href") or "")
+    ]
+    return bool(internal) and _text_outside_links(p) == ""
+
+
+def drop_table_of_contents(body_ps: list[LexborNode]) -> list[LexborNode]:
+    """**Strategy.drop_preamble** — trim a leading table of contents.
+
+    Recent documents prepend a table of contents whose entries are in-page
+    links (Una Caro's ``#_Toc…`` index, Magnifica Humanitas's chapter
+    links). Drop everything up to the last such entry before the first
+    numbered paragraph. Unnumbered front matter after the TOC — Una
+    Caro's *Presentation*, a papal greeting, Paul VI's unnumbered opening
+    paragraph — is the document's own text and stays.
     """
-    for i, p in enumerate(body_ps):
-        if is_empty(p):
-            continue
-        text = p.text(deep=True, strip=True)
-        if PARAGRAPH_NUMBER_RE.match(text):
-            for j in range(i - 1, -1, -1):
-                if is_empty(body_ps[j]):
-                    continue
-                return body_ps[j:]
-            return body_ps[i:]
-    return body_ps
+    first_numbered = next(
+        (
+            i
+            for i, p in enumerate(body_ps)
+            if not is_empty(p) and PARAGRAPH_NUMBER_RE.match(p.text(deep=True, strip=True))
+        ),
+        len(body_ps),
+    )
+    last_toc = max(
+        (i for i, p in enumerate(body_ps[:first_numbered]) if _is_toc_entry(p)),
+        default=None,
+    )
+    return body_ps if last_toc is None else body_ps[last_toc + 1 :]
 
 
 def keep_all(body_ps: list[LexborNode]) -> list[LexborNode]:
@@ -548,14 +880,42 @@ def keep_all(body_ps: list[LexborNode]) -> list[LexborNode]:
 
 
 def is_heading(p: LexborNode) -> bool:
-    """**Strategy.is_heading** — True iff the paragraph carries no top-level
-    text node of its own (i.e. all text is inside ``<b>``/``<i>``/``<font>``
-    /``<em>``/``<strong>`` wrappers).
+    """**Strategy.is_heading** — True for a heading paragraph. Either:
+
+    * it carries no top-level text node of its own (all text is inside
+      ``<b>``/``<i>``/``<font>``/``<em>``/``<strong>`` wrappers) and is short
+      enough to be a heading (:data:`HEADING_MAX_LEN`) rather than
+      emphasised prose; or
+    * it is a short label set in capitals with no closing punctuation —
+      Fratelli Tutti's ``WITHOUT BORDERS`` / ``CHAPTER ONE``, which carry
+      no emphasis markup at all.
     """
+    text = p.text(deep=True, strip=True)
+    if _is_caps_label(text):
+        return True
     for child in p.iter(include_text=True):
         if child.tag == "-text" and (child.text() or "").strip(" \xa0\n\t"):
             return False
-    return True
+    return len(text) <= HEADING_MAX_LEN
+
+
+CAPS_LABEL_MAX_LEN = 120
+
+
+def is_caps_label(text: str) -> bool:
+    """A short label set entirely in capitals with no closing punctuation —
+    a heading even when it carries a number (Sacerdotalis Caelibatus's
+    ``1. REASONS FOR PRIESTLY CELIBACY`` is a section, not paragraph 1)."""
+    return _is_caps_label(strip_inline_markup(text))
+
+
+def _is_caps_label(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    if len(letters) < 2 or len(text) > CAPS_LABEL_MAX_LEN:  # noqa: PLR2004
+        return False
+    if text.rstrip()[-1:] in ".,;:!?":
+        return False
+    return all(c.isupper() for c in letters)
 
 
 def chapter_preamble_numeral(text: str) -> str | None:
@@ -595,14 +955,54 @@ def find_dateline_index(body_ps: list[LexborNode]) -> int | None:
 
 
 def looks_like_signature(text: str) -> bool:
-    """**Strategy.looks_like_signature** — True for paragraphs that look like
-    the papal signature line (short, predominantly uppercase).
+    """**Strategy.looks_like_signature** — True for a signatory block.
+
+    Either a single short line that is predominantly uppercase
+    (``BENEDICTUS PP. XVI``) or a Latin papal name (``Franciscus``), or two
+    to :data:`SIGNATURE_MAX_LINES` short lines — a name over its office
+    (``Víctor Manuel Card. Fernández`` / ``Prefect``). *text* is
+    line-preserving Markdown (see ``node_to_markdown(keep_breaks=True)``).
     """
-    stripped = strip_inline_markup(text).strip()
-    if not stripped or len(stripped) > SIGNATURE_MAX_LEN:
+    lines = [strip_inline_markup(line).strip() for line in text.split(LINE_BREAK)]
+    lines = [line for line in lines if line]
+    if not lines or len(lines) > SIGNATURE_MAX_LINES:
         return False
-    letters = [c for c in stripped if c.isalpha()]
+    if any(len(line) > SIGNATURE_MAX_LEN for line in lines):
+        return False
+    if len(lines) > 1:
+        return True
+    if lines[0].split()[0].upper() in _LATIN_POPE_NAMES:
+        return True
+    letters = [c for c in lines[0] if c.isalpha()]
     if not letters:
         return False
     upper_ratio = sum(1 for c in letters if c.isupper()) / len(letters)
     return upper_ratio > SIGNATURE_UPPERCASE_RATIO
+
+
+_SECTION_BREAK_RE = re.compile(r"^(?:\*\s*){1,3}$|^⁂$")
+
+
+def classify_block(p: LexborNode) -> BlockForm:
+    """**Strategy.classify_block** — the typographic form of a body paragraph,
+    decided before any heading or numbering logic looks at it.
+
+    * ``section-break`` — a lone ``*`` / ``* * *`` / ``⁂`` separator.
+    * ``verse`` — a paragraph inside a ``<blockquote>`` whose line breaks
+      carry meaning (poetry, a prayer set line by line).
+    * ``quote`` — any other paragraph inside a ``<blockquote>``.
+    * ``signature`` — a short, right-aligned, multi-line block: a sign-off
+      such as a prefect's name over his office closing a preface.
+    * ``prose`` — everything else.
+    """
+    text = p.text(deep=True, strip=True)
+    if _SECTION_BREAK_RE.match(text):
+        return "section-break"
+    if _has_ancestor(p, "blockquote"):
+        lines = [line for line in split_on_breaks(p) if line.strip(" \xa0\n\t")]
+        return "verse" if len(lines) > 1 else "quote"
+    if alignment(p) == "right":
+        md = node_to_markdown(p, keep_breaks=True)
+        if LINE_BREAK in md and looks_like_signature(md):
+            return "signature"
+    return "prose"

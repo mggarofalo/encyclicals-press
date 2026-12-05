@@ -140,7 +140,7 @@ def _output_basename(corpus_path: Path) -> str:
     """Build the output filename stem from the corpus frontmatter:
     ``<publication_date_slug>-<author_slug>-<title_slug>``.
 
-    Date first → chronological sort. Author second → grouping by pope.
+    Date first → chronological sort. Author second → grouping by author.
     Title last → legible identifier. Falls back to the corpus stem if
     any slug is missing.
     """

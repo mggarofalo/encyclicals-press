@@ -27,11 +27,15 @@ import re
 _INLINE_TOKEN_RE = re.compile(
     r"(?P<fnref>\[\^(?P<fnnum>\d+)\])"
     r"|(?P<bold>\*\*(?P<boldtxt>[^*]+)\*\*)"
-    r"|(?P<italic>\*(?P<italictxt>[^*\n]+?)\*)"
+    r"|(?P<italic>\*(?P<italictxt>[^*]+?)\*)"
     r"|(?P<link>\[(?P<linktext>[^\]]+)\]\((?P<linkurl>[^)\s]+)\))"
 )
 
 _TYPST_ESCAPE_RE = re.compile(r"([\\#@$<>*_`\[\]])")
+# Typst reads these as list / term / heading / enum markers when they open a
+# line — and the start of any ``[...]`` content block counts as a line start
+# (``#emph[/ E tu…`` is a term list missing its colon). Escape them there.
+_TYPST_LINE_START_RE = re.compile(r"(^|\n)([ \t]*)([-+=/]|\d+(?=\.))")
 
 
 def inline_to_typst_markup(md: str, footnotes: dict[int, str]) -> str:
@@ -55,7 +59,16 @@ def inline_to_typst(md: str, footnotes: dict[int, str]) -> str:
 
 def escape_typst(text: str) -> str:
     """Escape Typst-special characters in a literal-text run."""
-    return _TYPST_ESCAPE_RE.sub(r"\\\1", text)
+    text = _TYPST_ESCAPE_RE.sub(r"\\\1", text)
+    return _TYPST_LINE_START_RE.sub(_escape_line_start, text)
+
+
+def _escape_line_start(m: re.Match) -> str:
+    marker = m.group(3)
+    if marker.isdigit():
+        # ``1. foo`` → ``1\. foo``: escape the enum's dot, keep the digits.
+        return f"{m.group(1)}{m.group(2)}{marker}\\"
+    return f"{m.group(1)}{m.group(2)}\\{marker}"
 
 
 def wrap_section_opening(markup: str) -> str:
@@ -88,10 +101,14 @@ def _token_to_typst(m: re.Match, md: str, footnotes: dict[int, str]) -> str:
         n = int(m.group("fnnum"))
         body = footnotes.get(n, f"[footnote {n} missing from corpus]")
         return _terminate_call(f"#footnote[{inline_to_typst_markup(body, footnotes)}]", md, m.end())
+    # Emphasis can wrap other inline forms — ``*[Title](url)*`` is how an
+    # italic linked citation arrives — so convert its contents, don't escape them.
     if m.group("bold"):
-        return _terminate_call(f"#strong[{escape_typst(m.group('boldtxt'))}]", md, m.end())
+        inner = inline_to_typst_markup(m.group("boldtxt"), footnotes)
+        return _terminate_call(f"#strong[{inner}]", md, m.end())
     if m.group("italic"):
-        return _terminate_call(f"#emph[{escape_typst(m.group('italictxt'))}]", md, m.end())
+        inner = inline_to_typst_markup(m.group("italictxt"), footnotes)
+        return _terminate_call(f"#emph[{inner}]", md, m.end())
     if m.group("link"):
         label = inline_to_typst_markup(m.group("linktext"), footnotes)
         url = m.group("linkurl")

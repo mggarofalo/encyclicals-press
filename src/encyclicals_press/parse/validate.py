@@ -59,9 +59,9 @@ def _check_title(enc: Encyclical) -> list[ParseWarning]:
     return []
 
 
-def _check_pope(enc: Encyclical) -> list[ParseWarning]:
-    if not enc.pope.strip():
-        return [ParseWarning("missing-pope", "pope is empty", "error")]
+def _check_author(enc: Encyclical) -> list[ParseWarning]:
+    if not enc.author.strip():
+        return [ParseWarning("missing-author", "author is empty", "error")]
     return []
 
 
@@ -141,7 +141,7 @@ def _check_promulgation_date(enc: Encyclical) -> list[ParseWarning]:
 
 _CHECKS = (
     _check_title,
-    _check_pope,
+    _check_author,
     _check_paragraphs,
     _check_paragraph_number_contiguity,
     _check_footnote_balance,

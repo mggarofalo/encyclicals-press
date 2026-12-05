@@ -30,7 +30,7 @@ def html() -> str:
 def test_default_strategy_parses_spe_salvi(html: str) -> None:
     enc = parse(html, slug="spe-salvi", emit_warnings=False)
     assert enc.title == "Spe Salvi"
-    assert enc.pope == "Benedict XVI"
+    assert enc.author == "Benedict XVI"
     assert len(enc.footnotes) == SPE_SALVI_FOOTNOTE_COUNT
 
 
