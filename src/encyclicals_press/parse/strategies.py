@@ -64,6 +64,7 @@ class Strategy:
     chapter_preamble_numeral: Callable[[str], str | None]
     find_dateline_index: Callable[[list[LexborNode]], int | None]
     looks_like_signature: Callable[[str], bool]
+    is_salutation: Callable[[str], bool]
 
     def replace(self, **overrides) -> Strategy:
         """Return a new strategy with the named fields swapped out."""
@@ -82,6 +83,7 @@ DEFAULT_STRATEGY = Strategy(
     chapter_preamble_numeral=heuristics.chapter_preamble_numeral,
     find_dateline_index=heuristics.find_dateline_index,
     looks_like_signature=heuristics.looks_like_signature,
+    is_salutation=heuristics.is_salutation,
 )
 
 
