@@ -44,7 +44,9 @@ def normalize(enc: Encyclical) -> Encyclical:
 def _clean_paragraph(p: Paragraph) -> Paragraph:
     return p.model_copy(
         update={
-            "section": _clean(p.section) if p.section else p.section,
+            "section": "\n".join(_clean(s) for s in p.section.split("\n"))
+            if p.section
+            else p.section,
             "text": _clean(p.text),
         }
     )

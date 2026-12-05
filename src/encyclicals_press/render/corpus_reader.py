@@ -6,7 +6,10 @@ controls the producer side, and this module the consumer side. The dialect:
 * YAML frontmatter at the top, terminated by ``\\n---\\n``.
 * ``## Heading`` lines mark section breaks.
 * Fenced divs (``::: {.kind [n=N]}`` … ``:::``) carry typed blocks:
-  ``salutation``, ``paragraph`` (with ``n=N``), ``dateline``, ``signature``.
+  ``salutation``, ``paragraph`` (with ``n=N``), ``chapter-divider``,
+  ``quote``, ``verse``, ``section-break``, ``dateline``, ``signature``.
+  Inside ``verse`` and ``signature`` fences each source line is a line of
+  the block; everywhere else lines are soft-wrapped prose.
 * Bare paragraphs between fences are continuation prose.
 * A trailing ``## Footnotes`` section holds ``[^N]: text`` Pandoc-style
   definitions, one per blank-line-separated paragraph.
@@ -21,10 +24,12 @@ from pathlib import Path
 import yaml
 
 _FENCE_OPEN_RE = re.compile(
-    r"^:::\s*\{\.(salutation|dateline|signature|paragraph|chapter-divider)"
+    r"^:::\s*\{\.(salutation|dateline|signature|paragraph|chapter-divider"
+    r"|quote|verse|section-break)"
     r"(?:\s+n=(\d+))?(?:\s+numeral=([IVXLCDM]+))?\}\s*$"
 )
 _FENCE_CLOSE_RE = re.compile(r"^:::\s*$")
+_LINE_PRESERVING_FENCES = frozenset({"verse", "signature"})
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 _FOOTNOTE_DEF_RE = re.compile(r"^\[\^(\d+)\]:\s*(.*)$")
 
@@ -34,7 +39,11 @@ class Block:
     """One block of corpus content. ``kind`` is one of:
 
     ``"salutation"`` | ``"section"`` | ``"chapter-divider"`` |
-    ``"paragraph"`` | ``"continuation"`` | ``"dateline"`` | ``"signature"``.
+    ``"paragraph"`` | ``"continuation"`` | ``"quote"`` | ``"verse"`` |
+    ``"section-break"`` | ``"dateline"`` | ``"signature"``.
+
+    ``text`` of a ``verse`` or ``signature`` block keeps its line breaks
+    as ``\\n``; every other kind is a single line.
 
     ``number`` is the encyclical paragraph number (only set for
     ``"paragraph"`` blocks). ``numeral`` carries the Roman numeral
@@ -129,7 +138,8 @@ def _parse_blocks(body: str) -> list[Block]:  # noqa: PLR0912
 
     def flush_fence() -> None:
         nonlocal current_fence, current_number, current_numeral
-        text = " ".join(fence_buf).strip()
+        joiner = "\n" if current_fence in _LINE_PRESERVING_FENCES else " "
+        text = joiner.join(line.strip() for line in fence_buf if line.strip())
         if current_fence == "paragraph":
             blocks.append(Block(kind="paragraph", text=text, number=current_number))
         elif current_fence == "chapter-divider":

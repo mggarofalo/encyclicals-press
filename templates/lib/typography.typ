@@ -102,11 +102,43 @@
   v(0.6em, weak: true)
 }
 
-// Papal signature — letterspaced caps, centered. Source text comes in
-// already uppercase (``BENEDICTUS PP. XVI``); we letterspace it for display.
+// Signatory block — centered, letterspaced, in the source's own case
+// (``BENEDICTUS PP. XVI``; ``Víctor Manuel Card. Fernández`` over
+// ``Prefect``). Multi-line blocks arrive with explicit line breaks.
 #let signature(body) = {
+  v(1.2em, weak: true)
   align(center)[
-    #text(tracking: 0.15em, weight: "regular")[#upper(body)]
+    #set par(justify: false, first-line-indent: 0em, leading: 0.5em)
+    #text(tracking: 0.08em, weight: "regular")[#body]
   ]
   v(1.2em, weak: true)
+}
+
+// Set-off prose quotation — indented both sides, a size down, unindented.
+#let block-quote(body) = {
+  v(0.6em, weak: true)
+  pad(x: 1.6em)[
+    #set par(first-line-indent: 0em)
+    #set text(size: body-size - 1pt)
+    #body
+  ]
+  v(0.6em, weak: true)
+}
+
+// Verse — ragged right, line breaks as given, set in from the left margin.
+#let verse(body) = {
+  v(0.8em, weak: true)
+  pad(left: 2.4em)[
+    #set par(justify: false, first-line-indent: 0em, leading: 0.5em)
+    #set text(size: body-size - 1pt)
+    #body
+  ]
+  v(0.8em, weak: true)
+}
+
+// Section break — a centered asterism between passages of one section.
+#let section-break() = {
+  v(1em, weak: true)
+  align(center)[#text(fill: muted)[\*]]
+  v(1em, weak: true)
 }

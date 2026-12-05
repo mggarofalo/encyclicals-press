@@ -37,7 +37,7 @@
     #v(1fr)
 
     #text(size: 8.5pt)[
-      Encyclical text © Libreria Editrice Vaticana.
+      Text © Libreria Editrice Vaticana.
       #linebreak()
       Typography and tooling MIT-licensed.
     ]

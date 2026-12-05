@@ -91,7 +91,7 @@ def _render_body(enc: Encyclical) -> str:
             current_chapter = p.chapter
             current_section = None  # any prior section was inside the old chapter
         if p.section != current_section and p.section is not None:
-            chunks.append(f"## {p.section}\n\n")
+            chunks.extend(f"## {heading}\n\n" for heading in p.section.split("\n"))
             current_section = p.section
         chunks.append(_render_paragraph(p))
     return "".join(chunks)
@@ -115,7 +115,8 @@ def _render_chapter_divider(chapter: str) -> str:
 
 def _render_paragraph(p: Paragraph) -> str:
     if p.kind != "prose":
-        return f"::: {{.{p.kind}}}\n{p.text}\n:::\n\n"
+        body = f"{p.text}\n" if p.text else ""
+        return f"::: {{.{p.kind}}}\n{body}:::\n\n"
     if p.number is None:
         # Continuation paragraph; emit as plain Markdown.
         return f"{p.text}\n\n"

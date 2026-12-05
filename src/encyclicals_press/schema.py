@@ -12,12 +12,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-ParagraphKind = Literal["prose", "dateline", "signature"]
+ParagraphKind = Literal["prose", "quote", "verse", "section-break", "dateline", "signature"]
 """The typographic role of a :class:`Paragraph`, decided by the parser.
 
 * ``prose`` — ordinary body text, numbered or continuation.
+* ``quote`` — a set-off (block) quotation.
+* ``verse`` — a set-off quotation whose line breaks matter; lines are
+  separated by ``\\n`` in :attr:`Paragraph.text`.
+* ``section-break`` — a typographic separator (``*``) between passages;
+  :attr:`Paragraph.text` is empty.
 * ``dateline`` — the closing "Given in Rome…" line.
-* ``signature`` — a signatory block (one or more short lines).
+* ``signature`` — a signatory block; one line per ``\\n``.
 """
 
 
@@ -41,7 +46,9 @@ class Paragraph(BaseModel):
 
     section: str | None
     """The most recent heading-like paragraph above this one in document order.
-    Carried, not nested — the corpus is too lightly structured to justify a tree."""
+    Carried, not nested — the corpus is too lightly structured to justify a tree.
+    When headings stack with no prose between them (a section title over its
+    first subsection), all of them are kept, joined by ``\\n``, outermost first."""
 
     text: str
     """Inline Markdown. Footnote references appear as ``[^N]``; italic spans as
