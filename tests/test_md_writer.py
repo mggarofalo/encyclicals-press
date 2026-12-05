@@ -15,7 +15,7 @@ def _enc(paragraphs: list[Paragraph]) -> Encyclical:
         publication_date_slug="2000-01-01",
         title="T",
         subtitle=None,
-        pope="P",
+        author="P",
         promulgated=date(2000, 1, 1),
         incipit="T",
         salutation="",

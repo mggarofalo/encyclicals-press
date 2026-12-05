@@ -46,7 +46,7 @@ def test_parse_title_lines_skips_benedict_rubric() -> None:
         ]
     )
     assert out.title == "Deus Caritas Est"
-    assert out.pope == "Benedict XVI"
+    assert out.author == "Benedict XVI"
     assert out.subtitle == "On Christian Love"
 
 
@@ -61,7 +61,7 @@ def test_parse_title_lines_skips_francis_rubric() -> None:
             "ON FRATERNITY AND SOCIAL FRIENDSHIP",
         ]
     )
-    assert out.pope == "Francis", "pope must not capture the 'HOLY FATHER' rubric line"
+    assert out.author == "Francis", "pope must not capture the 'HOLY FATHER' rubric line"
     assert out.title == "Fratelli Tutti"
     assert out.subtitle == "On Fraternity and Social Friendship"
 
@@ -78,7 +78,7 @@ def test_parse_title_lines_strips_pope_prefix() -> None:
             "IN THE TIME OF ARTIFICIAL INTELLIGENCE",
         ]
     )
-    assert out.pope == "Leo XIV"
+    assert out.author == "Leo XIV"
     assert out.subtitle == "On Safeguarding the Human Person in the Time of Artificial Intelligence"
     assert out.salutation == ""
 

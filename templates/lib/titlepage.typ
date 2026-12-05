@@ -22,7 +22,9 @@
 #let title-page(
   title: "",
   subtitle: none,
-  pope: "",
+  document-type: none,
+  author-rubric: none,
+  author: "",
   promulgated: none,
   incipit: none,
 ) = {
@@ -35,8 +37,10 @@
     #set align(center)
     #set par(justify: false, leading: 0.6em)
 
-    // Rubric line at the top.
-    #text(size: 10pt, tracking: 0.2em, fill: muted)[#smallcaps("Encyclical Letter")]
+    // Rubric line at the top: the document's genre, as its title block names it.
+    #if document-type != none [
+      #text(size: 10pt, tracking: 0.2em, fill: muted)[#smallcaps(lower(document-type))]
+    ]
 
     #v(0.6in)
 
@@ -50,12 +54,14 @@
 
     #v(0.9in)
 
-    // Pope's name in small caps.
-    #text(size: 11pt, tracking: 0.2em, fill: muted)[#smallcaps("of his holiness")]
+    // Issuing authority in small caps, introduced by its rubric if any.
+    #if author-rubric != none [
+      #text(size: 11pt, tracking: 0.2em, fill: muted)[#smallcaps(lower(author-rubric))]
 
-    #v(0.3em)
+      #v(0.3em)
+    ]
 
-    #text(size: 16pt, tracking: 0.08em)[#smallcaps(lower(pope))]
+    #text(size: 16pt, tracking: 0.08em)[#smallcaps(lower(author))]
 
     #v(1fr)
 

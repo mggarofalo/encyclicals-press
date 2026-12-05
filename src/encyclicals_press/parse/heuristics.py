@@ -34,9 +34,7 @@ from selectolax.lexbor import LexborHTMLParser, LexborNode
 # an optional asterisk wrapper, then a digit, then a period; require the
 # next non-marker character to look like the start of prose so plain
 # numerics like ``"1.5 metres"`` don't accidentally match.
-PARAGRAPH_NUMBER_RE = re.compile(
-    r"^\s*\*{0,2}\s*(\d{1,4})\.\*{0,2}\s*(?=[A-Za-z“”\"‘’'(\[*])"
-)
+PARAGRAPH_NUMBER_RE = re.compile(r"^\s*\*{0,2}\s*(\d{1,4})\.\*{0,2}\s*(?=[A-Za-z“”\"‘’'(\[*])")
 # Body footnote refs and definition back-links can use either a bare
 # fragment (``#_ftn1`` / ``#_ftnref1``) or an absolute URL whose fragment
 # is the same (``/content/.../doc.html#_ftn1``). ``search`` rather than
@@ -46,8 +44,7 @@ FOOTNOTE_DEF_HREF_RE = re.compile(r"#?_ftnref(\d+)$")
 ROMAN_RE = re.compile(r"^[IVXLCDM]+\.?$", re.IGNORECASE)
 
 _MONTH_NAMES = (
-    "January|February|March|April|May|June|July|August|"
-    "September|October|November|December"
+    "January|February|March|April|May|June|July|August|September|October|November|December"
 )
 
 # Date-form variants seen across pontificates. Tried in order; the first
@@ -92,12 +89,14 @@ TITLE_BLOCK_MAX_LEN = 400
 
 @dataclass
 class TitleBlock:
-    """The four fields a title-block parser produces."""
+    """The fields a title-block parser produces."""
 
     title: str
     subtitle: str | None
-    pope: str
+    author: str
     salutation: str
+    author_rubric: str | None = "Of His Holiness"
+    document_type: str | None = "Encyclical Letter"
 
 
 # ============================================================================
@@ -391,9 +390,7 @@ def find_title_paragraph(tree: LexborHTMLParser, body: LexborNode) -> LexborNode
 # Matches a pope name ending in a Roman numeral. Allows:
 #   - one or two given-name tokens ("JOHN PAUL II", "BENEDICT XVI", "LEO XIV")
 #   - an optional Latin "PP." papal abbreviation ("IOANNES PAULUS PP. II")
-_POPE_ROMAN_RE = re.compile(
-    r"^[A-Z][A-Za-z'’]*(?:\s+[A-Z][A-Za-z'’]*)?\s+(?:PP\.\s+)?[IVXLCDM]+$"
-)
+_POPE_ROMAN_RE = re.compile(r"^[A-Z][A-Za-z'’]*(?:\s+[A-Z][A-Za-z'’]*)?\s+(?:PP\.\s+)?[IVXLCDM]+$")
 
 _TITLE_GUILLEMET_RE = re.compile(r"^[«‹]\s*(.+?)\s*[»›]$")
 
@@ -451,7 +448,7 @@ def parse_title_lines(lines: list[str]) -> TitleBlock:
         title = title_case(other.pop(0))
 
     if not other:
-        return TitleBlock(title=title, subtitle=None, pope=pope, salutation="")
+        return TitleBlock(title=title, subtitle=None, author=pope, salutation="")
 
     has_salutation = any(line.upper().startswith("TO ") for line in other)
     if has_salutation:
@@ -461,7 +458,7 @@ def parse_title_lines(lines: list[str]) -> TitleBlock:
         subtitle = title_case(" ".join(other))
         salutation = ""
 
-    return TitleBlock(title=title, subtitle=subtitle, pope=pope, salutation=salutation)
+    return TitleBlock(title=title, subtitle=subtitle, author=pope, salutation=salutation)
 
 
 _FOOTNOTE_DEF_ANCHOR_NAME_RE = re.compile(r"^_ftn\d+$")

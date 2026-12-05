@@ -24,7 +24,7 @@ def test_metadata(spe_salvi: Encyclical) -> None:
     assert spe_salvi.publication_date_slug == "2007-11-30"
     assert spe_salvi.title == "Spe Salvi"
     assert spe_salvi.subtitle == "On Christian Hope"
-    assert spe_salvi.pope == "Benedict XVI"
+    assert spe_salvi.author == "Benedict XVI"
     assert spe_salvi.promulgated == date(2007, 11, 30)
     assert "Spe Salvi" in spe_salvi.incipit
     assert spe_salvi.source_url.endswith("hf_ben-xvi_enc_20071130_spe-salvi.html")

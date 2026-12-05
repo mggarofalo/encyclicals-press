@@ -40,7 +40,7 @@ To patch a specific field without writing a custom strategy, use
 
     URL_MAP["weird-doc"] = DocConfig(
         url="...",
-        overrides={"pope": "Leo XIV", "incipit": "Magnifica humanitas"},
+        overrides={"author": "Leo XIV", "incipit": "Magnifica humanitas"},
     )
 """
 
@@ -236,11 +236,11 @@ def _apply_overrides(encyclical: Encyclical, slug: str) -> Encyclical:
     if cfg is None or not cfg.overrides:
         return encyclical
     patched = encyclical.model_copy(update=cfg.overrides)
-    # Overrides commonly patch ``pope`` for documents whose title block the
+    # Overrides commonly patch ``author`` for documents whose title block the
     # parser can't decode. Re-derive author_slug from the patched value so
     # the corpus filename matches the corrected name.
-    if "pope" in cfg.overrides and "author_slug" not in cfg.overrides:
-        patched = patched.model_copy(update={"author_slug": slugify(patched.pope)})
+    if "author" in cfg.overrides and "author_slug" not in cfg.overrides:
+        patched = patched.model_copy(update={"author_slug": slugify(patched.author)})
     return patched
 
 
@@ -316,11 +316,13 @@ def _execute(html_source: str, slug: str, source_url: str | None, strat: Strateg
 
     return Encyclical(
         title_slug=slug,
-        author_slug=slugify(title_block.pope) if title_block.pope else "",
+        author_slug=slugify(title_block.author) if title_block.author else "",
         publication_date_slug=promulgated.isoformat(),
         title=title_block.title,
         subtitle=title_block.subtitle,
-        pope=title_block.pope,
+        author=title_block.author,
+        author_rubric=title_block.author_rubric,
+        document_type=title_block.document_type,
         promulgated=promulgated,
         incipit=incipit,
         salutation=title_block.salutation,

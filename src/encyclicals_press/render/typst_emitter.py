@@ -36,7 +36,9 @@ def emit_typst(parsed: ParsedCorpus) -> str:
         "#show: edition.with(",
         f"  title: {_quote(meta.get('title', ''))},",
         f"  subtitle: {_quote_optional(meta.get('subtitle'))},",
-        f"  pope: {_quote(meta.get('pope', ''))},",
+        f"  document-type: {_quote_optional(meta.get('document_type'))},",
+        f"  author-rubric: {_quote_optional(meta.get('author_rubric'))},",
+        f"  author: {_quote(_author(meta))},",
         f"  promulgated: {_typst_date(promulgated)},",
         f"  incipit: {_quote_optional(meta.get('incipit'))},",
         f"  source-url: {_quote(meta.get('source_url', ''))},",
@@ -95,6 +97,12 @@ def emit_typst(parsed: ParsedCorpus) -> str:
 
 
 # ---- internals ----------------------------------------------------------
+
+
+def _author(meta: dict) -> str:
+    # Corpus files written before the ``pope`` → ``author`` rename are
+    # hand-edited artifacts; keep reading them rather than forcing a re-ingest.
+    return meta.get("author") or meta.get("pope") or ""
 
 
 def _quote(value: str) -> str:

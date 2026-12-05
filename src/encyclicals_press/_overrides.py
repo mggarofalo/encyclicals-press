@@ -66,12 +66,12 @@ _JP2_OVERRIDES: dict[str, dict[str, str]] = {
     "ut-unum-sint": {"title": "Ut Unum Sint", "incipit": "Ut Unum Sint"},
 }
 for _slug, _patch in _JP2_OVERRIDES.items():
-    _REGISTRY[_slug] = DocConfig(overrides={"pope": "John Paul II", **_patch})
+    _REGISTRY[_slug] = DocConfig(overrides={"author": "John Paul II", **_patch})
 
 
 # Paul VI's pre-1970s vatican.va pages use a "ENCYCLICAL OF POPE PAUL VI"
 # rubric instead of the modern "ENCYCLICAL LETTER", which the default
-# title-paragraph beacon doesn't recognize. Patch pope (and title/incipit
+# title-paragraph beacon doesn't recognize. Patch author (and title/incipit
 # for the docs whose first body paragraph isn't the actual title).
 _PAUL_VI_OVERRIDES: dict[str, dict[str, str]] = {
     "ecclesiam-suam": {},
@@ -85,7 +85,7 @@ _PAUL_VI_OVERRIDES: dict[str, dict[str, str]] = {
     },
 }
 for _slug, _patch in _PAUL_VI_OVERRIDES.items():
-    _REGISTRY[_slug] = DocConfig(overrides={"pope": "Paul VI", **_patch})
+    _REGISTRY[_slug] = DocConfig(overrides={"author": "Paul VI", **_patch})
 
 
 def register(slug: str, config: DocConfig) -> None:

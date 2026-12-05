@@ -25,7 +25,9 @@
 #let edition(
   title: "",
   subtitle: none,
-  pope: "",
+  document-type: none,
+  author-rubric: none,
+  author: "",
   promulgated: none,
   incipit: none,
   source-url: "",
@@ -33,7 +35,7 @@
   body,
 ) = {
   // Document-wide setup -------------------------------------------------
-  set document(title: title, author: pope)
+  set document(title: title, author: author)
   set text(lang: "en")
 
   // Body page layout: 6x9 with mirrored margins.
@@ -62,7 +64,9 @@
   title-page(
     title: title,
     subtitle: subtitle,
-    pope: pope,
+    document-type: document-type,
+    author-rubric: author-rubric,
+    author: author,
     promulgated: promulgated,
     incipit: incipit,
   )
