@@ -93,6 +93,15 @@ def test_closing_dateline_present(spe_salvi: Encyclical) -> None:
     # Signature lands as a separate paragraph rather than being concatenated.
     signature = next((p for p in closing if "BENEDICTUS PP" in p.text), None)
     assert signature is not None, "papal signature must be preserved as its own paragraph"
+    # The parser, not the renderer, decides what role each closing block plays.
+    assert dateline.kind == "dateline"
+    assert signature.kind == "signature"
+    assert "**" not in signature.text
+
+
+def test_body_paragraphs_are_prose(spe_salvi: Encyclical) -> None:
+    body = [p for p in spe_salvi.paragraphs if p.number is not None]
+    assert all(p.kind == "prose" for p in body)
 
 
 def test_footnote_refs_collapsed_to_markdown_syntax(spe_salvi: Encyclical) -> None:

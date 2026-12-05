@@ -8,12 +8,25 @@ the urge to grow this into a block tree.
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
+
+ParagraphKind = Literal["prose", "dateline", "signature"]
+"""The typographic role of a :class:`Paragraph`, decided by the parser.
+
+* ``prose`` — ordinary body text, numbered or continuation.
+* ``dateline`` — the closing "Given in Rome…" line.
+* ``signature`` — a signatory block (one or more short lines).
+"""
 
 
 class Paragraph(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    kind: ParagraphKind = "prose"
+    """What role this block plays. The renderer dispatches on it and never
+    re-derives it from the text."""
 
     number: int | None
     """The encyclical paragraph number (1, 2, ...). ``None`` for continuation

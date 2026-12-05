@@ -250,6 +250,8 @@ def _apply_overrides(encyclical: Encyclical, slug: str) -> Encyclical:
 # overwritten by the subsection-number heading that follows.
 _ROMAN_HEADING_RE = _re.compile(r"^([IVXLCDM]+)\.\s+(.+)$")
 
+_BOLD_MARKER_RE = _re.compile(r"\*\*([^*]+)\*\*")
+
 _CANONICAL_LINK_RE = _re.compile(
     r'<link\b[^>]*rel="canonical"[^>]*href="([^"]+)"',
     _re.IGNORECASE,
@@ -310,8 +312,7 @@ def _execute(html_source: str, slug: str, source_url: str | None, strat: Strateg
 
     incipit = _extract_incipit(paragraphs, title_block.title)
 
-    for text in closing:
-        paragraphs.append(Paragraph(number=None, section=None, text=text))
+    paragraphs.extend(closing)
 
     return Encyclical(
         title_slug=slug,
@@ -347,7 +348,7 @@ def _parse_body(  # noqa: PLR0912, PLR0915
     pending_chapter: str | None = None
     pending_chapter_titles: list[str] = []
     pending_paragraph_number: int | None = None
-    closing: list[str] = []
+    closing: list[Paragraph] = []
 
     def flush_chapter() -> str | None:
         nonlocal pending_chapter, pending_chapter_titles
@@ -443,13 +444,16 @@ def _parse_body(  # noqa: PLR0912, PLR0915
         dateline_p = body_ps[dateline_idx]
         dateline_md = node_to_markdown(dateline_p).strip()
         promulgated = parse_dateline_date(dateline_md)
-        closing.append(dateline_md)
+        closing.append(Paragraph(kind="dateline", number=None, section=None, text=dateline_md))
         for sig_p in body_ps[dateline_idx + 1 :]:
             if is_empty(sig_p):
                 continue
             sig_md = node_to_markdown(sig_p).strip()
             if sig_md and strat.looks_like_signature(sig_md):
-                closing.append(sig_md)
+                # The renderer styles signatures itself; drop the source's
+                # ``<b>`` so the block isn't doubly emphasised.
+                sig_md = _BOLD_MARKER_RE.sub(r"\1", sig_md)
+                closing.append(Paragraph(kind="signature", number=None, section=None, text=sig_md))
             break
 
     if promulgated is None:
