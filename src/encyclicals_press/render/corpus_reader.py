@@ -8,8 +8,8 @@ controls the producer side, and this module the consumer side. The dialect:
 * Fenced divs (``::: {.kind [n=N]}`` … ``:::``) carry typed blocks:
   ``salutation``, ``paragraph`` (with ``n=N``), ``chapter-divider``,
   ``quote``, ``verse``, ``section-break``, ``dateline``, ``signature``.
-  Inside ``verse`` and ``signature`` fences each source line is a line of
-  the block; everywhere else lines are soft-wrapped prose.
+  Inside ``salutation``, ``verse`` and ``signature`` fences each source
+  line is a line of the block; everywhere else lines are soft-wrapped prose.
 * Bare paragraphs between fences are continuation prose.
 * A trailing ``## Footnotes`` section holds ``[^N]: text`` Pandoc-style
   definitions, one per blank-line-separated paragraph.
@@ -29,7 +29,7 @@ _FENCE_OPEN_RE = re.compile(
     r"(?:\s+n=(\d+))?(?:\s+numeral=([IVXLCDM]+))?\}\s*$"
 )
 _FENCE_CLOSE_RE = re.compile(r"^:::\s*$")
-_LINE_PRESERVING_FENCES = frozenset({"verse", "signature"})
+_LINE_PRESERVING_FENCES = frozenset({"salutation", "verse", "signature"})
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 _FOOTNOTE_DEF_RE = re.compile(r"^\[\^(\d+)\]:\s*(.*)$")
 
@@ -42,7 +42,7 @@ class Block:
     ``"paragraph"`` | ``"continuation"`` | ``"quote"`` | ``"verse"`` |
     ``"section-break"`` | ``"dateline"`` | ``"signature"``.
 
-    ``text`` of a ``verse`` or ``signature`` block keeps its line breaks
+    ``text`` of a ``salutation``, ``verse`` or ``signature`` block keeps its line breaks
     as ``\\n``; every other kind is a single line.
 
     ``number`` is the encyclical paragraph number (only set for

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import yaml
+
 from encyclicals_press.md_writer import render_markdown
 from encyclicals_press.render.corpus_reader import ParsedCorpus, _parse_blocks
 from encyclicals_press.render.markdown import escape_typst, inline_to_typst_markup
@@ -51,6 +53,11 @@ def test_verse_and_signature_lines_become_typst_line_breaks() -> None:
     assert "#section-break()" in src
 
 
+def test_salutation_keeps_addressee_and_greeting_on_separate_lines() -> None:
+    src = emit_typst(_corpus("::: {.salutation}\nTo the Bishops\nVenerable Brothers\n:::\n"))
+    assert "#salutation([To the Bishops \\\nVenerable Brothers])" in src
+
+
 def test_legacy_pope_key_still_feeds_the_author() -> None:
     src = emit_typst(ParsedCorpus(meta={"title": "T", "pope": "Leo XIV"}, blocks=[]))
     assert 'author: "Leo XIV"' in src
@@ -73,3 +80,24 @@ def test_stacked_section_headings_each_get_a_heading_line() -> None:
     )
     md = render_markdown(enc)
     assert "## Outer\n\n## Inner\n\n::: {.paragraph n=1}" in md
+
+
+def test_missing_incipit_reaches_the_template_as_none() -> None:
+    enc = Encyclical(
+        title_slug="t",
+        author_slug="a",
+        publication_date_slug="2000-01-01",
+        title="Una Caro",
+        subtitle=None,
+        author="A",
+        promulgated=date(2000, 1, 1),
+        incipit=None,
+        salutation="",
+        paragraphs=[],
+        footnotes=[],
+        source_url="",
+    )
+    md = render_markdown(enc)
+    assert "incipit: null" in md
+    meta = yaml.safe_load(md.split("---\n")[1])
+    assert "  incipit: none," in emit_typst(ParsedCorpus(meta=meta, blocks=[]))

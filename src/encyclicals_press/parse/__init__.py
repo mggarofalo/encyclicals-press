@@ -61,6 +61,7 @@ from .heuristics import (
     extract_paragraph_number,
     is_caps_label,
     is_empty,
+    is_salutation_label,
     node_to_markdown,
     parse_dateline_date,
     slugify,
@@ -253,6 +254,7 @@ def _apply_overrides(encyclical: Encyclical, slug: str) -> Encyclical:
 _ROMAN_HEADING_RE = _re.compile(r"^([IVXLCDM]+)\.\s+(.+)$")
 
 _BOLD_MARKER_RE = _re.compile(r"\*\*([^*]+)\*\*")
+_EMPHASIS_MARKER_RE = _re.compile(r"\*+")
 
 _CANONICAL_LINK_RE = _re.compile(
     r'<link\b[^>]*rel="canonical"[^>]*href="([^"]+)"',
@@ -315,7 +317,10 @@ def _execute(html_source: str, slug: str, source_url: str | None, strat: Strateg
         raise ValueError("no body paragraphs found")
     body_ps = strat.drop_preamble(body_ps)
 
-    paragraphs, closing, promulgated = _parse_body(body_ps, strat)
+    paragraphs, closing, promulgated, opening_salutation = _parse_body(body_ps, strat)
+    salutation = LINE_BREAK.join(
+        line for line in (title_block.salutation, *opening_salutation) if line
+    )
 
     footnotes = _parse_footnotes(footnote_ps)
 
@@ -334,7 +339,7 @@ def _execute(html_source: str, slug: str, source_url: str | None, strat: Strateg
         document_type=title_block.document_type,
         promulgated=promulgated,
         incipit=incipit,
-        salutation=title_block.salutation,
+        salutation=salutation,
         paragraphs=paragraphs,
         footnotes=footnotes,
         source_url=source_url or _extract_source_url(html_source),
@@ -386,10 +391,13 @@ def _parse_body(  # noqa: PLR0912, PLR0915
 
     Uses ``strat.is_heading``, ``strat.chapter_preamble_numeral``,
     ``strat.find_dateline_index``, and ``strat.looks_like_signature``.
-    Pending-chapter logic combines ``CHAPTER ONE`` preamble paragraphs
-    with the one or more title paragraphs that follow into a single
-    ``"I. Title"`` section name — :mod:`encyclicals_press.render` then
-    emits these as ``#chapter-divider`` blocks.
+    Salutation lines the source sets before the first paragraph (Paul VI's
+    addressees and greeting) are returned separately — they belong to the
+    salutation block, not the body. Pending-chapter logic combines
+    ``CHAPTER ONE`` preamble paragraphs with the one or more title
+    paragraphs that follow into a single ``"I. Title"`` section name —
+    :mod:`encyclicals_press.render` then emits these as
+    ``#chapter-divider`` blocks.
     """
     paragraphs: list[Paragraph] = []
     current_chapter: str | None = None
@@ -398,6 +406,7 @@ def _parse_body(  # noqa: PLR0912, PLR0915
     pending_chapter_titles: list[str] = []
     pending_paragraph_number: int | None = None
     closing: list[Paragraph] = []
+    opening_salutation: list[str] = []
     # Once chapters arrive as ``CHAPTER ONE`` preambles, a Roman-numbered
     # heading is a subsection inside one (Laudato Si' "I. POLLUTION AND
     # CLIMATE CHANGE"), not a chapter of its own.
@@ -430,6 +439,14 @@ def _parse_body(  # noqa: PLR0912, PLR0915
     for p in body_range:
         if is_empty(p):
             continue
+        if not paragraphs:
+            opening_md = node_to_markdown(p)
+            if strat.is_salutation(opening_md):
+                # The renderer sets the salutation in italics itself.
+                opening_salutation.append(_EMPHASIS_MARKER_RE.sub("", opening_md).strip())
+                continue
+            if is_salutation_label(opening_md):
+                continue
         form = strat.classify_block(p)
         if form != "prose":
             # Set-off blocks (quotations, verse, separators, sign-offs) belong
@@ -549,7 +566,7 @@ def _parse_body(  # noqa: PLR0912, PLR0915
         raise ValueError("could not extract promulgation date from body")
 
     paragraphs = _repair_dropped_digits(_number_unmarked_opening(paragraphs))
-    return paragraphs, closing, promulgated
+    return paragraphs, closing, promulgated, opening_salutation
 
 
 def _number_unmarked_opening(paragraphs: list[Paragraph]) -> list[Paragraph]:
@@ -676,31 +693,41 @@ def _split_packed_footnotes(md: str, anchor_numbers: list[int]) -> list[tuple[in
     return out
 
 
-def _extract_incipit(paragraphs: list[Paragraph], title: str) -> str:
-    """The Latin opening words used as the title-page incipit.
+def _extract_incipit(paragraphs: list[Paragraph], title: str) -> str | None:
+    """The Latin opening words used as the title-page incipit, or ``None``
+    when the document has none distinct from its title.
 
-    Look for the first italic span in paragraph 1. Use it as the incipit
-    only if it contains the title's first word — that filters out
-    scripture-citation italics like ``*1 Jn*`` / ``*Rom*`` / ``*Jn*`` that
-    open paragraph 1 in many encyclicals. When the italic doesn't qualify,
-    fall back to the title itself.
+    Look for the first italic span in paragraph 1. Use it only if it
+    contains the title's first word — that filters out scripture-citation
+    italics like ``*1 Jn*`` / ``*Rom*`` / ``*Jn*`` that open paragraph 1 in
+    many encyclicals — and only if it says more than the title does (Spe
+    Salvi's *Spe salvi facti sumus*). An incipit that merely repeats the
+    title (*Una caro*, *“Fratelli tutti”*) would print it twice.
     """
+    candidate = _first_italic_echoing_title(paragraphs, title)
+    if candidate is None or _words(candidate) == _words(title):
+        return None
+    return title_case(candidate)
+
+
+def _first_italic_echoing_title(paragraphs: list[Paragraph], title: str) -> str | None:
     title_first = title.split(maxsplit=1)[0].lower() if title.split() else ""
-    for p in paragraphs:
-        if p.number != 1:
+    paragraph_one = next((p for p in paragraphs if p.number == 1), None)
+    if paragraph_one is None or not title_first:
+        return None
+    for m in _re.finditer(r"\*([^*]+)\*", paragraph_one.text):
+        candidate = m.group(1).strip().rstrip(",.;")
+        words = _words(candidate)
+        if title_first not in words:
             continue
-        for m in _re.finditer(r"\*([^*]+)\*", p.text):
-            candidate = m.group(1).strip().rstrip(",.;")
-            if not candidate:
-                continue
-            words = [w.strip("\".,'’‘“”") for w in candidate.lower().split()]
-            if not title_first or title_first not in words:
-                continue
-            # A single-word italic that just echoes the title's first word
-            # (e.g. ``*caritas*`` in *Caritas in Veritate* paragraph 1) is
-            # less informative than the full title — prefer the title.
-            if len(words) == 1 and len(title.split()) > 1:
-                break
-            return title_case(candidate)
-        break
-    return title
+        # A single-word italic that just echoes the title's first word
+        # (``*caritas*`` in *Caritas in Veritate* §1) is no incipit.
+        if len(words) == 1 and len(title.split()) > 1:
+            return None
+        return candidate
+    return None
+
+
+def _words(text: str) -> list[str]:
+    """Case- and punctuation-insensitive word list, for comparing phrases."""
+    return _re.sub(r"[^\w]+", " ", text).casefold().split()

@@ -11,13 +11,14 @@ from __future__ import annotations
 from selectolax.lexbor import LexborHTMLParser
 
 from encyclicals_press.fetch import derive_slug
-from encyclicals_press.parse import _extract_source_url
+from encyclicals_press.parse import _extract_source_url, parse
 from encyclicals_press.parse.heuristics import (
     classify_block,
     drop_table_of_contents,
     find_body_container,
     find_title_block,
     is_heading,
+    is_salutation,
     looks_like_signature,
     node_to_markdown,
     parse_title_lines,
@@ -286,3 +287,54 @@ def test_salutation_without_explicit_subject_keeps_last_line_as_subtitle() -> No
 def test_latin_papal_name_alone_is_a_signature() -> None:
     assert looks_like_signature("Franciscus")
     assert not looks_like_signature("Venerable Brothers")
+
+
+# ---- salutations set in the body -------------------------------------------
+
+PAUL_VI_PAGE = """
+<table><tr><td><table><tr><td id="text">
+  <p align="center"><i><b>MENSE MAIO</b></i></p>
+  <p align="center">ENCYCLICAL OF POPE PAUL VI ON PRAYERS DURING MAY</p>
+  <p align="center">APRIL 29, 1965</p>
+  <p><i>To His Venerable Brethren the Patriarchs, Primates, Archbishops, Bishops.</i></p>
+  <p><i>Venerable Brethren, Health and Apostolic Benediction.</i></p>
+  <p>The month of May is almost here.</p>
+  <p>2. We are delighted.</p>
+  <p align="center"><i>A Time For Special Prayers</i></p>
+  <p>3. To the Bishops of the whole world We turn.</p>
+  <p>Given in Rome, at St. Peter's, on April 29, 1965.</p>
+  <p>PAULUS PP. VI</p>
+</td></tr></table></td></tr></table>
+"""
+
+
+def test_body_addressee_and_greeting_form_the_salutation() -> None:
+    out = parse(PAUL_VI_PAGE, "mense-maio", emit_warnings=False)
+    assert out.salutation == (
+        "To His Venerable Brethren the Patriarchs, Primates, Archbishops, Bishops.\n"
+        "Venerable Brethren, Health and Apostolic Benediction."
+    )
+    # The greeting is not a heading, and the unnumbered opening prose — not
+    # the addressee line — is §1.
+    assert [(p.number, p.section) for p in out.paragraphs[:2]] == [(1, None), (2, None)]
+    assert out.paragraphs[0].text == "The month of May is almost here."
+    # Past the opening, an addressee-shaped sentence is ordinary prose.
+    assert out.paragraphs[2].text.startswith("To the Bishops")
+
+
+def test_greeting_joins_a_title_block_salutation_and_its_label_is_dropped() -> None:
+    page = PAUL_VI_PAGE.replace(
+        "<p><i>To His Venerable Brethren the Patriarchs, Primates, Archbishops, Bishops.</i></p>",
+        "<p align='center'>TO THE BISHOPS, ON PEACE</p><p><b>Blessing</b></p>",
+    )
+    out = parse(page, "mense-maio", emit_warnings=False)
+    assert out.salutation == "To the Bishops\nVenerable Brethren, Health and Apostolic Benediction."
+    assert all(p.section is None for p in out.paragraphs[:2])
+
+
+def test_salutation_lines_are_recognised_by_their_formulas() -> None:
+    assert is_salutation("*Venerable Brothers, Health and the Apostolic Blessing!*")
+    assert is_salutation("Venerable Brothers, Greetings and apostolic Blessing")
+    assert is_salutation("*To the Bishops, Priests and Faithful of the Whole Catholic World.*")
+    assert not is_salutation("To this end the Church has always taught.")
+    assert not is_salutation("The Apostolic See has spoken.")

@@ -724,7 +724,7 @@ def parse_title_lines(lines: list[str]) -> TitleBlock:  # noqa: PLR0912, PLR0915
     if any(line.upper().startswith("TO ") for line in other):
         to_at = next(i for i, line in enumerate(other) if line.upper().startswith("TO "))
         salutation_lines, subject_lines = _split_salutation(other[to_at:])
-        salutation = ", ".join(title_case(s) for s in salutation_lines)
+        salutation = ", ".join(title_case(s).rstrip(" ,;") for s in salutation_lines)
         subtitle_lines = [" ".join([*other[:to_at], *subject_lines])]
     elif other:
         subtitle_lines = [" ".join(other)]
@@ -978,6 +978,38 @@ def looks_like_signature(text: str) -> bool:
         return False
     upper_ratio = sum(1 for c in letters if c.isupper()) / len(letters)
     return upper_ratio > SIGNATURE_UPPERCASE_RATIO
+
+
+# The two lines of a papal salutation that vatican.va sets as body
+# paragraphs: the addressees ("To His Venerable Brethren the Patriarchs…")
+# and the greeting ("Venerable Brothers, Health and Apostolic Benediction").
+_ADDRESSEE_RE = re.compile(
+    r"^To\s.*\b(?:Bishops|Brethren|Brothers|Ordinaries|Clergy|Faithful|Priests)\b",
+    re.IGNORECASE,
+)
+_GREETING_RE = re.compile(
+    r"\b(?:Health|Greetings?)\b.*\bApostolic\s+(?:Blessing|Benediction)\b",
+    re.IGNORECASE,
+)
+SALUTATION_MAX_LEN = 400
+# The label JP2's pages set above the greeting; the salutation block itself
+# says as much.
+_SALUTATION_LABELS = frozenset({"BLESSING"})
+
+
+def is_salutation(text: str) -> bool:
+    """**Strategy.is_salutation** — True for a salutation line the source set
+    in the body: an addressee line or the apostolic greeting. Only consulted
+    before the body's first paragraph, where such lines open a letter."""
+    plain = strip_inline_markup(text).strip()
+    if len(plain) > SALUTATION_MAX_LEN:
+        return False
+    return _ADDRESSEE_RE.match(plain) is not None or _GREETING_RE.search(plain) is not None
+
+
+def is_salutation_label(text: str) -> bool:
+    """True for a label heading a salutation (JP2's ``Blessing``)."""
+    return strip_inline_markup(text).strip().rstrip(".:").upper() in _SALUTATION_LABELS
 
 
 _SECTION_BREAK_RE = re.compile(r"^(?:\*\s*){1,3}$|^⁂$")
