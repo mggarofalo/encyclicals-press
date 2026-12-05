@@ -93,10 +93,12 @@
   v(1em, weak: true)
 }
 
-// Closing dateline — italic, centered.
+// Closing dateline — italic, centered. Source italics inside it would
+// toggle back to upright, so emphasis is flattened here.
 #let dateline(body) = {
   v(2em, weak: true)
   align(center)[
+    #show emph: it => it.body
     #text(style: "italic")[#body]
   ]
   v(0.6em, weak: true)
