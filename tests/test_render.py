@@ -51,6 +51,11 @@ def test_verse_and_signature_lines_become_typst_line_breaks() -> None:
     assert "#section-break()" in src
 
 
+def test_salutation_keeps_addressee_and_greeting_on_separate_lines() -> None:
+    src = emit_typst(_corpus("::: {.salutation}\nTo the Bishops\nVenerable Brothers\n:::\n"))
+    assert "#salutation([To the Bishops \\\nVenerable Brothers])" in src
+
+
 def test_legacy_pope_key_still_feeds_the_author() -> None:
     src = emit_typst(ParsedCorpus(meta={"title": "T", "pope": "Leo XIV"}, blocks=[]))
     assert 'author: "Leo XIV"' in src

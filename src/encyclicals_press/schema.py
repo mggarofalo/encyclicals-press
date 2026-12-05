@@ -99,7 +99,9 @@ class Encyclical(BaseModel):
     incipit: str
     salutation: str
     """The full opening salutation block (``"To the Bishops, Priests and Deacons..."``)
-    rendered as a SCOTUS-style rubric preamble before the numbered body."""
+    rendered as a SCOTUS-style rubric preamble before the numbered body. One
+    line per ``\\n``: the addressees, then any greeting (``Venerable Brothers,
+    Health and Apostolic Benediction``) on a line of its own."""
 
     paragraphs: list[Paragraph]
     footnotes: list[Footnote]

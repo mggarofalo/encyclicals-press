@@ -94,7 +94,7 @@ def _lines_to_typst(text: str, footnotes: dict[int, str]) -> str:
 # Block kinds rendered as one template call around their converted text:
 # kind → (template function, Markdown → Typst content converter).
 _WRAPPED_BLOCKS: dict[str, tuple[str, Callable[[str, dict[int, str]], str]]] = {
-    "salutation": ("salutation", inline_to_typst),
+    "salutation": ("salutation", _lines_to_typst),
     "quote": ("block-quote", inline_to_typst),
     "verse": ("verse", _lines_to_typst),
     "dateline": ("dateline", inline_to_typst),
