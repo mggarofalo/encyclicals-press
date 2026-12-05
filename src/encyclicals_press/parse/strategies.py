@@ -32,7 +32,8 @@ from . import heuristics
 if TYPE_CHECKING:
     from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-    from .heuristics import TitleBlock
+    from ..schema import ParagraphKind
+    from .heuristics import Paragraphish, TitleBlock
 
 
 @dataclass(frozen=True)
@@ -51,13 +52,14 @@ class Strategy:
 
     name: str
     find_body: Callable[[LexborHTMLParser], LexborNode | None]
-    find_title: Callable[[LexborHTMLParser, LexborNode], LexborNode | None]
+    find_title: Callable[[LexborHTMLParser, LexborNode], list[LexborNode]]
     parse_title_lines: Callable[[list[str]], TitleBlock]
     split_body_and_footnotes: Callable[
         [LexborHTMLParser, LexborNode],
-        tuple[list[LexborNode], list[LexborNode]],
+        tuple[list[LexborNode], list[Paragraphish]],
     ]
     drop_preamble: Callable[[list[LexborNode]], list[LexborNode]]
+    classify_block: Callable[[LexborNode], ParagraphKind]
     is_heading: Callable[[LexborNode], bool]
     chapter_preamble_numeral: Callable[[str], str | None]
     find_dateline_index: Callable[[list[LexborNode]], int | None]
@@ -71,10 +73,11 @@ class Strategy:
 DEFAULT_STRATEGY = Strategy(
     name="default",
     find_body=heuristics.find_body_container,
-    find_title=heuristics.find_title_paragraph,
+    find_title=heuristics.find_title_block,
     parse_title_lines=heuristics.parse_title_lines,
     split_body_and_footnotes=heuristics.split_body_and_footnotes,
     drop_preamble=heuristics.drop_table_of_contents,
+    classify_block=heuristics.classify_block,
     is_heading=heuristics.is_heading,
     chapter_preamble_numeral=heuristics.chapter_preamble_numeral,
     find_dateline_index=heuristics.find_dateline_index,

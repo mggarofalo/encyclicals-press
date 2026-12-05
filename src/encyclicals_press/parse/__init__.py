@@ -56,8 +56,10 @@ from selectolax.lexbor import LexborHTMLParser, LexborNode
 from .._overrides import config_for
 from ..schema import Encyclical, Footnote, Paragraph
 from .heuristics import (
+    LINE_BREAK,
     clean_heading_text,
     extract_paragraph_number,
+    is_caps_label,
     is_empty,
     node_to_markdown,
     parse_dateline_date,
@@ -264,17 +266,28 @@ _OG_URL_RE = _re.compile(
     r'<meta\b[^>]*property="og:url"[^>]*content="([^"]+)"',
     _re.IGNORECASE,
 )
+# Older roman_curia pages carry neither tag, but their language switcher
+# links to every translation — the ``EN`` entry is this page itself.
+_SELF_LANGUAGE_LINK_RE = _re.compile(
+    r'<a\b[^>]*href="(https?://[^"]+_en\.html?)"[^>]*>\s*EN\s*</a>',
+    _re.IGNORECASE,
+)
 
 
 def _extract_source_url(html_source: str) -> str:
     """Pull the document's canonical URL out of its own ``<head>``.
 
-    Vatican.va emits ``<link rel="canonical">`` and
-    ``<meta property="og:url">`` on every page; either is good enough.
-    Returns an empty string if neither is present (the validation pass
-    will surface that as a warning).
+    Modern vatican.va pages emit ``<link rel="canonical">`` and
+    ``<meta property="og:url">``; either is good enough. Older roman_curia
+    pages have neither, so fall back to the English entry of their
+    language switcher. Returns an empty string if nothing matches.
     """
-    for pattern in (_CANONICAL_LINK_RE, _CANONICAL_LINK_REV_RE, _OG_URL_RE):
+    for pattern in (
+        _CANONICAL_LINK_RE,
+        _CANONICAL_LINK_REV_RE,
+        _OG_URL_RE,
+        _SELF_LANGUAGE_LINK_RE,
+    ):
         m = pattern.search(html_source)
         if m is not None:
             return m.group(1)
@@ -291,19 +304,15 @@ def _execute(html_source: str, slug: str, source_url: str | None, strat: Strateg
     if container is None:
         raise ValueError("body container not found")
 
-    title_p = strat.find_title(tree, container)
-    if title_p is None:
+    title_ps = strat.find_title(tree, container)
+    if not title_ps:
         raise ValueError("title paragraph not found")
-
-    raw_lines = split_on_breaks(title_p)
-    title_lines = [line for line in (s.strip(" \xa0") for s in raw_lines) if line]
-    title_block = strat.parse_title_lines(title_lines)
+    title_block = strat.parse_title_lines(_title_lines(title_ps))
 
     body_ps, footnote_ps = strat.split_body_and_footnotes(tree, container)
+    body_ps = _after_title_block(body_ps, title_ps)
     if not body_ps:
         raise ValueError("no body paragraphs found")
-    if title_p is body_ps[0]:
-        body_ps = body_ps[1:]
     body_ps = strat.drop_preamble(body_ps)
 
     paragraphs, closing, promulgated = _parse_body(body_ps, strat)
@@ -332,6 +341,44 @@ def _execute(html_source: str, slug: str, source_url: str | None, strat: Strateg
     )
 
 
+def _title_lines(title_ps: list[LexborNode]) -> list[str]:
+    """The title block as a list of logical lines.
+
+    Fields are separated by ``<br>`` or by paragraph. A line that starts in
+    lower case is a wrapped continuation of the one above (Una Caro's
+    "Doctrinal Note on the Value of Matrimony<br>as an Exclusive Union…").
+    """
+    lines: list[str] = []
+    for p in title_ps:
+        for raw in split_on_breaks(p):
+            line = " ".join(raw.replace("\xa0", " ").split())
+            if not line:
+                continue
+            if lines and line[0].islower():
+                lines[-1] = f"{lines[-1]} {line}"
+            else:
+                lines.append(line)
+    return lines
+
+
+def _after_title_block(body_ps: list[LexborNode], title_ps: list[LexborNode]) -> list[LexborNode]:
+    """Drop the title block, and anything above it, from the body.
+
+    Only applies when the title block sits inside the body container,
+    above the first numbered paragraph; when it lives elsewhere (an
+    abstract div) the body is left alone.
+    Selectolax nodes are fresh wrappers on each access, so compare with
+    ``==`` (same underlying node), never ``is``.
+    """
+    last = title_ps[-1]
+    for i, p in enumerate(body_ps):
+        if p == last:
+            return body_ps[i + 1 :]
+        if extract_paragraph_number(p.text(deep=True, strip=True))[0] is not None:
+            break
+    return body_ps
+
+
 def _parse_body(  # noqa: PLR0912, PLR0915
     body_ps: list[LexborNode], strat: Strategy
 ):
@@ -351,6 +398,21 @@ def _parse_body(  # noqa: PLR0912, PLR0915
     pending_chapter_titles: list[str] = []
     pending_paragraph_number: int | None = None
     closing: list[Paragraph] = []
+    # Once chapters arrive as ``CHAPTER ONE`` preambles, a Roman-numbered
+    # heading is a subsection inside one (Laudato Si' "I. POLLUTION AND
+    # CLIMATE CHANGE"), not a chapter of its own.
+    chapters_from_preambles = False
+
+    def stack_section(heading: str | None) -> str | None:
+        # Headings stacked with no prose between them (a section title over
+        # its first subsection) are all kept, outermost first — the flat
+        # schema would otherwise let the innermost overwrite the rest.
+        if heading is None:
+            return current_section
+        bare = current_section is not None and (
+            not paragraphs or paragraphs[-1].section != current_section
+        )
+        return f"{current_section}{LINE_BREAK}{heading}" if bare else heading
 
     def flush_chapter() -> str | None:
         nonlocal pending_chapter, pending_chapter_titles
@@ -368,11 +430,29 @@ def _parse_body(  # noqa: PLR0912, PLR0915
     for p in body_range:
         if is_empty(p):
             continue
+        form = strat.classify_block(p)
+        if form != "prose":
+            # Set-off blocks (quotations, verse, separators, sign-offs) belong
+            # to the passage they sit in but never carry a paragraph number
+            # or open a heading.
+            text = "" if form == "section-break" else node_to_markdown(p, keep_breaks=True)
+            if form == "quote":
+                text = text.replace(LINE_BREAK, " ")
+            paragraphs.append(
+                Paragraph(
+                    kind=form,
+                    number=None,
+                    chapter=current_chapter,
+                    section=current_section,
+                    text=_BOLD_MARKER_RE.sub(r"\1", text) if form == "signature" else text,
+                )
+            )
+            continue
         md = node_to_markdown(p)
         if not md.strip():
             continue
         number, body_text = extract_paragraph_number(md)
-        if number is not None:
+        if number is not None and not is_caps_label(md):
             chapter_section = flush_chapter()
             if chapter_section is not None:
                 current_chapter = chapter_section
@@ -396,12 +476,13 @@ def _parse_body(  # noqa: PLR0912, PLR0915
                     current_chapter = chapter_section
                     current_section = None
                 pending_chapter = chapter_numeral
+                chapters_from_preambles = True
                 continue
             if pending_chapter is not None:
                 pending_chapter_titles.append(title_case(heading_text).rstrip("."))
                 continue
             roman_heading = _ROMAN_HEADING_RE.match(heading_text)
-            if roman_heading is not None:
+            if roman_heading is not None and not chapters_from_preambles:
                 # Direct ``I. INHERITANCE`` / ``I. Prayer as a school of hope``
                 # chapter heading (JP2-era + Benedict-era), as opposed to a
                 # ``CHAPTER ONE`` preamble + separate title pair. The chapter
@@ -416,16 +497,16 @@ def _parse_body(  # noqa: PLR0912, PLR0915
                 current_section = None
                 continue
             heading_number, heading_remainder = extract_paragraph_number(heading_text)
-            if heading_number is not None:
+            if heading_number is not None and not is_caps_label(heading_text):
                 # Pre-modern JP2 layout: each paragraph is introduced by a
                 # bolded "N. Subsection title" heading, and the prose that
                 # follows is unnumbered. Treat the heading as both the
                 # paragraph number for the next prose block and the section
                 # name.
                 pending_paragraph_number = heading_number
-                current_section = heading_remainder if heading_remainder else None
+                current_section = stack_section(heading_remainder or None)
             else:
-                current_section = heading_text
+                current_section = stack_section(heading_text)
             continue
         chapter_section = flush_chapter()
         if chapter_section is not None:
@@ -447,21 +528,59 @@ def _parse_body(  # noqa: PLR0912, PLR0915
         dateline_md = node_to_markdown(dateline_p).strip()
         promulgated = parse_dateline_date(dateline_md)
         closing.append(Paragraph(kind="dateline", number=None, section=None, text=dateline_md))
+        # One or more signatory blocks follow — a pope alone, or a prefect
+        # and secretary followed by the papal approval (curial documents).
         for sig_p in body_ps[dateline_idx + 1 :]:
             if is_empty(sig_p):
                 continue
-            sig_md = node_to_markdown(sig_p).strip()
-            if sig_md and strat.looks_like_signature(sig_md):
-                # The renderer styles signatures itself; drop the source's
-                # ``<b>`` so the block isn't doubly emphasised.
-                sig_md = _BOLD_MARKER_RE.sub(r"\1", sig_md)
-                closing.append(Paragraph(kind="signature", number=None, section=None, text=sig_md))
-            break
+            sig_md = node_to_markdown(sig_p, keep_breaks=True)
+            if not strat.looks_like_signature(sig_md):
+                break
+            if len(closing) > 1 and LINE_BREAK not in sig_md.strip():
+                # Further signatories are name-over-office blocks; a lone
+                # caps line after the first (Paul VI's "NOTES") is a label.
+                break
+            # The renderer styles signatures itself; drop the source's
+            # ``<b>`` so the block isn't doubly emphasised.
+            sig_md = _BOLD_MARKER_RE.sub(r"\1", sig_md)
+            closing.append(Paragraph(kind="signature", number=None, section=None, text=sig_md))
 
     if promulgated is None:
         raise ValueError("could not extract promulgation date from body")
 
+    paragraphs = _repair_dropped_digits(_number_unmarked_opening(paragraphs))
     return paragraphs, closing, promulgated
+
+
+def _number_unmarked_opening(paragraphs: list[Paragraph]) -> list[Paragraph]:
+    """Give §1 to an opening paragraph the source left unnumbered.
+
+    Paul VI's vatican.va pages print "2." onwards but not "1."; the prose
+    before §2 is §1. Only applies when numbering starts at exactly 2.
+    """
+    first = next((i for i, p in enumerate(paragraphs) if p.number is not None), None)
+    if first is None or paragraphs[first].number != 2:  # noqa: PLR2004
+        return paragraphs
+    for i, p in enumerate(paragraphs[:first]):
+        if p.kind == "prose":
+            return [*paragraphs[:i], p.model_copy(update={"number": 1}), *paragraphs[i + 1 :]]
+    return paragraphs
+
+
+def _repair_dropped_digits(paragraphs: list[Paragraph]) -> list[Paragraph]:
+    """Fix a paragraph number that lost its leading digit(s) in the source.
+
+    Ecclesiam Suam runs "62., 3., 64.": when a number breaks an otherwise
+    contiguous run and the expected number ends with it, it's a typo.
+    """
+    numbered = [i for i, p in enumerate(paragraphs) if p.number is not None]
+    out = list(paragraphs)
+    for prev, cur, nxt in zip(numbered, numbered[1:], numbered[2:], strict=False):
+        before, here, after = out[prev].number, out[cur].number, out[nxt].number
+        expected = before + 1
+        if here != expected and after == expected + 1 and str(expected).endswith(str(here)):
+            out[cur] = out[cur].model_copy(update={"number": expected})
+    return out
 
 
 _FOOTNOTE_DEF_HEAD_RE = _re.compile(r"\[(\d+)\]")
