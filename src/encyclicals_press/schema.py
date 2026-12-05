@@ -96,7 +96,9 @@ class Encyclical(BaseModel):
     Letter``, ``Doctrinal Note``). Set as the title-page rubric."""
 
     promulgated: date
-    incipit: str
+    incipit: str | None
+    """The Latin opening words set on the title page (*Spe salvi facti
+    sumus*). ``None`` when they would only repeat :attr:`title`."""
     salutation: str
     """The full opening salutation block (``"To the Bishops, Priests and Deacons..."``)
     rendered as a SCOTUS-style rubric preamble before the numbered body. One

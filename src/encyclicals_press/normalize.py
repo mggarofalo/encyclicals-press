@@ -34,7 +34,7 @@ def normalize(enc: Encyclical) -> Encyclical:
     return enc.model_copy(
         update={
             "salutation": _clean(enc.salutation),
-            "incipit": _clean(enc.incipit),
+            "incipit": _clean(enc.incipit) if enc.incipit is not None else None,
             "paragraphs": [_clean_paragraph(p) for p in enc.paragraphs],
             "footnotes": [_clean_footnote(f) for f in enc.footnotes],
         }

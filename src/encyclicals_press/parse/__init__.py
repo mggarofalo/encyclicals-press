@@ -693,31 +693,41 @@ def _split_packed_footnotes(md: str, anchor_numbers: list[int]) -> list[tuple[in
     return out
 
 
-def _extract_incipit(paragraphs: list[Paragraph], title: str) -> str:
-    """The Latin opening words used as the title-page incipit.
+def _extract_incipit(paragraphs: list[Paragraph], title: str) -> str | None:
+    """The Latin opening words used as the title-page incipit, or ``None``
+    when the document has none distinct from its title.
 
-    Look for the first italic span in paragraph 1. Use it as the incipit
-    only if it contains the title's first word — that filters out
-    scripture-citation italics like ``*1 Jn*`` / ``*Rom*`` / ``*Jn*`` that
-    open paragraph 1 in many encyclicals. When the italic doesn't qualify,
-    fall back to the title itself.
+    Look for the first italic span in paragraph 1. Use it only if it
+    contains the title's first word — that filters out scripture-citation
+    italics like ``*1 Jn*`` / ``*Rom*`` / ``*Jn*`` that open paragraph 1 in
+    many encyclicals — and only if it says more than the title does (Spe
+    Salvi's *Spe salvi facti sumus*). An incipit that merely repeats the
+    title (*Una caro*, *“Fratelli tutti”*) would print it twice.
     """
+    candidate = _first_italic_echoing_title(paragraphs, title)
+    if candidate is None or _words(candidate) == _words(title):
+        return None
+    return title_case(candidate)
+
+
+def _first_italic_echoing_title(paragraphs: list[Paragraph], title: str) -> str | None:
     title_first = title.split(maxsplit=1)[0].lower() if title.split() else ""
-    for p in paragraphs:
-        if p.number != 1:
+    paragraph_one = next((p for p in paragraphs if p.number == 1), None)
+    if paragraph_one is None or not title_first:
+        return None
+    for m in _re.finditer(r"\*([^*]+)\*", paragraph_one.text):
+        candidate = m.group(1).strip().rstrip(",.;")
+        words = _words(candidate)
+        if title_first not in words:
             continue
-        for m in _re.finditer(r"\*([^*]+)\*", p.text):
-            candidate = m.group(1).strip().rstrip(",.;")
-            if not candidate:
-                continue
-            words = [w.strip("\".,'’‘“”") for w in candidate.lower().split()]
-            if not title_first or title_first not in words:
-                continue
-            # A single-word italic that just echoes the title's first word
-            # (e.g. ``*caritas*`` in *Caritas in Veritate* paragraph 1) is
-            # less informative than the full title — prefer the title.
-            if len(words) == 1 and len(title.split()) > 1:
-                break
-            return title_case(candidate)
-        break
-    return title
+        # A single-word italic that just echoes the title's first word
+        # (``*caritas*`` in *Caritas in Veritate* §1) is no incipit.
+        if len(words) == 1 and len(title.split()) > 1:
+            return None
+        return candidate
+    return None
+
+
+def _words(text: str) -> list[str]:
+    """Case- and punctuation-insensitive word list, for comparing phrases."""
+    return _re.sub(r"[^\w]+", " ", text).casefold().split()

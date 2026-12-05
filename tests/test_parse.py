@@ -26,7 +26,9 @@ def test_metadata(spe_salvi: Encyclical) -> None:
     assert spe_salvi.subtitle == "On Christian Hope"
     assert spe_salvi.author == "Benedict XVI"
     assert spe_salvi.promulgated == date(2007, 11, 30)
-    assert "Spe Salvi" in spe_salvi.incipit
+    # The lorem fixture's §1 has lost its Latin italic, so nothing beyond the
+    # title is left to print as an incipit.
+    assert spe_salvi.incipit is None
     assert spe_salvi.source_url.endswith("hf_ben-xvi_enc_20071130_spe-salvi.html")
 
 

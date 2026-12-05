@@ -299,7 +299,7 @@ def test_extract_incipit_uses_italic_when_it_matches_title() -> None:
     assert _extract_incipit(paragraphs, "Spe Salvi") == "Spe Salvi Facti Sumus"
 
 
-def test_extract_incipit_falls_back_to_title_for_scripture_citations() -> None:
+def test_extract_incipit_ignores_scripture_citations() -> None:
     """Deus Caritas Est ¶1 italicizes the *1 Jn* scripture book first."""
     paragraphs = [
         Paragraph(
@@ -308,10 +308,10 @@ def test_extract_incipit_falls_back_to_title_for_scripture_citations() -> None:
             text='"God is love, and he who abides in love..." (*1 Jn* 4:16).',
         )
     ]
-    assert _extract_incipit(paragraphs, "Deus Caritas Est") == "Deus Caritas Est"
+    assert _extract_incipit(paragraphs, "Deus Caritas Est") is None
 
 
-def test_extract_incipit_prefers_title_over_single_word_echo() -> None:
+def test_extract_incipit_ignores_single_word_echo() -> None:
     """Caritas in Veritate ¶1 has ``*caritas*`` mid-paragraph — too short."""
     paragraphs = [
         Paragraph(
@@ -320,11 +320,11 @@ def test_extract_incipit_prefers_title_over_single_word_echo() -> None:
             text="Charity in truth — *caritas* — is an extraordinary force",
         )
     ]
-    assert _extract_incipit(paragraphs, "Caritas in Veritate") == "Caritas in Veritate"
+    assert _extract_incipit(paragraphs, "Caritas in Veritate") is None
 
 
-def test_extract_incipit_returns_title_when_paragraph_one_lacks_italic() -> None:
-    """Magnifica Humanitas ¶1 has no italic — use the title."""
+def test_extract_incipit_is_none_when_paragraph_one_lacks_italic() -> None:
+    """Magnifica Humanitas ¶1 has no italic — no incipit."""
     paragraphs = [
         Paragraph(
             number=1,
@@ -332,7 +332,15 @@ def test_extract_incipit_returns_title_when_paragraph_one_lacks_italic() -> None
             text="Humanity, created by God in all its grandeur",
         )
     ]
-    assert _extract_incipit(paragraphs, "Magnifica Humanitas") == "Magnifica Humanitas"
+    assert _extract_incipit(paragraphs, "Magnifica Humanitas") is None
+
+
+def test_extract_incipit_is_none_when_it_only_repeats_the_title() -> None:
+    """Una Caro's incipit is its title; the title page shouldn't print it twice."""
+    paragraphs = [Paragraph(number=1, section=None, text="“*Una caro*.” Lorem ipsum.")]
+    assert _extract_incipit(paragraphs, "Una Caro") is None
+    paragraphs = [Paragraph(number=1, section=None, text="“*Fratelli tutti*”, wrote…")]
+    assert _extract_incipit(paragraphs, "Fratelli Tutti") is None
 
 
 # ============================================================================
